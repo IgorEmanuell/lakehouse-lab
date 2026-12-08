@@ -52,6 +52,7 @@
 <script src="js/learn.js"></script>
 <script src="js/practice.js"></script>
 <script src="js/games.js"></script>
+<script src="js/courses.js"></script>
 <script src="js/workspace.js"></script>
 <script src="js/trail.js"></script>
 <script>
@@ -69,7 +70,7 @@
   A.$('#bootretry').onclick = () => { A.$('#bootretry').style.display = 'none'; A.startEngine(false).catch(() => {}); };
   A.keys.init();
   try { await A.loadContent(); } catch (e) { A.toast('Não foi possível carregar o conteúdo: ' + e.message, 6000); }
-  const route = () => { const h = (location.hash || '').slice(1); const ok = A.views[h] && !['aprender', 'modulo', 'checkpoint', 'workspace', 'projeto'].includes(h); A.go(ok ? h : 'trilha', h === 'notebook' ? A.S.currentNb : undefined); };
+  const route = () => { const h = (location.hash || '').slice(1); const ok = A.views[h] && !['aprender', 'modulo', 'checkpoint', 'workspace', 'projeto', 'cmod', 'clicao'].includes(h); A.go(ok ? h : 'trilha', h === 'notebook' ? A.S.currentNb : undefined); };
   route();
   window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h && h !== A.view && A.views[h]) A.go(h); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && A.ready) A.call('save').catch(() => {}); });

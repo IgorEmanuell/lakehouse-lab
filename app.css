@@ -320,3 +320,6 @@ select,option{color:var(--ink);background-color:var(--panel)}
 .gres{border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--panel);overflow-x:auto}
 .gwhy{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
 #gout .err{margin-top:12px}
+.trackseg{margin:0 0 14px;width:100%}
+.trackseg button{flex:1 1 0}
+.course-hero .next-k{opacity:.85}

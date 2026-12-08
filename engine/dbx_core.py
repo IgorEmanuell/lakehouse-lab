@@ -399,7 +399,8 @@ FN_MAP = {
     "count_distinct": "count_distinct_fn", "replace": "replace", "char": "char", "lag": "lag", "lead": "lead",
     "isnull": "isnull_fn", "isnotnull": "isnotnull_fn", "to_json": "to_json", "from_json": "from_json_raw",
     "ifnull": "ifnull", "nvl": "nvl", "struct": "struct", "map": "named_struct", "every": "bool_and",
-    "some": "bool_or", "any": "bool_or", "collect_list": "collect_list", "array_size": "size",
+    "some": "bool_or", "any": "bool_or", "regexp_like": "rlike_fn", "iff": "iif", "typeof": "typeof_spark",
+    "date_diff": "datediff", "listagg": "string_agg", "dateadd": "date_add", "day_of_week": "dayofweek", "collect_list": "collect_list", "array_size": "size",
 }
 
 def type_cast_sql(expr_sql, t):

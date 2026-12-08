@@ -1,9 +1,9 @@
 /* Service worker: guarda o app e o Python (Pyodide) no aparelho para funcionar offline depois do primeiro acesso. */
-const VERSION = 'v2';
+const VERSION = 'v3';
 const APP = 'app-' + VERSION, CDN = 'cdn-' + VERSION;
 const SHELL = ['./', 'index.html', 'app.css', 'worker.js', 'manifest.webmanifest', 'icons/apple-touch-icon.png', 'icons/icon-192.png',
-  'js/core.js', 'js/notebook.js', 'js/learn.js', 'js/practice.js', 'js/games.js', 'js/workspace.js', 'js/trail.js',
-  'content/lessons.md', 'content/labs.md', 'content/quiz.md', 'content/projects.md', 'content/games.md', 'content/games_out.json',
+  'js/core.js', 'js/notebook.js', 'js/learn.js', 'js/practice.js', 'js/games.js', 'js/courses.js', 'js/workspace.js', 'js/trail.js',
+  'content/lessons.md', 'content/labs.md', 'content/quiz.md', 'content/projects.md', 'content/games.md', 'content/games_out.json', 'content/curso_sql.md', 'content/curso_pyspark.md', 'content/games_sql.md', 'content/games_pyspark.md',
   'engine/dbx_api.py', 'engine/dbx_base.py', 'engine/dbx_core.py', 'engine/dbx_data.py', 'engine/dbx_df.py', 'engine/dbx_funcs.py',
   'engine/dbx_nb.py', 'engine/dbx_pipe.py', 'engine/dbx_sql.py'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

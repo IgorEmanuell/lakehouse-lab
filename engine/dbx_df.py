@@ -666,7 +666,7 @@ def _expr(text):
     elif len(sig) >= 2 and sig[-1].k in ("id", "qid") and sig[-2].k in ("id", "qid", "num") and sig[-2].u not in KEYWORDS and sig[-1].u not in KEYWORDS and len(sig) > 2 and sig[-2].v == ")":
         pass
     body = "".join(t.v for t in toks).strip()
-    is_agg = bool(re.search(r"(?i)\b(sum|avg|mean|count|min|max|collect_list|collect_set|first|last|stddev|variance|count_if|approx_count_distinct|any_value|max_by|min_by|percentile_approx|median|bool_and|bool_or|every)\s*\(", body)) and not re.search(r"(?i)\bover\s*\(", body)
+    is_agg = bool(re.search(r"(?i)\b(sum|avg|mean|count|min|max|collect_list|collect_set|first|last|stddev|variance|count_if|approx_count_distinct|any_value|max_by|min_by|percentile_approx|percentile|median|bool_and|bool_or|every|array_agg|string_agg|listagg|corr|covar_pop|covar_samp|stddev_samp|stddev_pop|var_samp|var_pop|mode)\s*\(", body)) and not re.search(r"(?i)\bover\s*\(", body)
     plain = re.fullmatch(r"`?[A-Za-z_][\w]*`?", body)
     def f(ctx):
         if plain:
@@ -741,7 +741,19 @@ def _install_functions():
     G["rand"] = lambda seed=None: Column(lambda ctx: ("rand()", "double"), "rand()")
     G["randn"] = lambda seed=None: Column(lambda ctx: ("randn()", "double"), "randn()")
     G["monotonically_increasing_id"] = lambda: Column(lambda ctx: ("((SELECT 0) + row_number() OVER () - 1)", "bigint"), "monotonically_increasing_id()", kind="window")
-    G["spark_partition_id"] = lambda: Column(lambda ctx: ("0", "int"), "SPARK_PARTITION_ID()")
+    def _pid(ctx):
+        fs = getattr(ctx, "_fields", [])
+        if any(getattr(f, "iname", None) == "__pid" for f in fs):
+            return ('"__pid"', "int")
+        vis = [f for f in fs if not getattr(f, "hidden", False)]
+        try:
+            np_ = ctx.rdd.getNumPartitions()
+        except Exception:
+            np_ = 1
+        if vis and np_ > 1:
+            return (f"(abs(hash({qi(vis[0].iname)})) % {np_})", "int")
+        return ("abs(0)", "int")
+    G["spark_partition_id"] = lambda: Column(_pid, "SPARK_PARTITION_ID()")
     G["input_file_name"] = lambda: Column(lambda ctx: _input_file(ctx), "input_file_name()")
     G["uuid"] = lambda: Column(lambda ctx: ("uuid()", "string"), "uuid()")
     G["try_divide"] = lambda a, b: _fc("try_divide", [a, b], "double")
@@ -770,6 +782,54 @@ def _install_functions():
     G["array"] = lambda *cs: _fc("array", _flat(cs), lambda p: f"array<{(p[0][1] if p and p[0][1] else 'string')}>")
     G["array_contains"] = lambda c, v: Column(lambda ctx: (f"array_contains({_to_col(c)._c(ctx)[0]}, {_lit_sql(v)[0] if not isinstance(v, Column) else v._c(ctx)[0]})", "boolean"), f"array_contains({_to_col(c)._name}, {v})")
     G["array_distinct"] = lambda c: _fc("array_distinct", [c], keep_type=True)
+
+    def _hof(kind, c, fn, *extra):
+        src = _to_col(c)
+        nargs = fn.__code__.co_argcount if hasattr(fn, "__code__") else 1
+        def build(ctx):
+            ssql, st = src._c(ctx)
+            et = array_elem(st) if st and st.startswith("array<") else "string"
+            v = f"__hv{_nid()}"
+            val = f"(CASE WHEN {v}.type IN ('object','array') THEN json({v}.value) WHEN {v}.type = 'true' THEN 1 WHEN {v}.type = 'false' THEN 0 ELSE {v}.value END)"
+            xs = Column(lambda cx: (val, et), "x")
+            args = [xs] + ([Column(lambda cx: (f"{v}.key", "int"), "i")] if nargs > 1 else [])
+            body = _to_col(fn(*args))
+            bsql, bt = body._c(ctx)
+            je = f"json_each(CASE WHEN json_valid({ssql}) THEN {ssql} ELSE '[]' END) AS {v}"
+            if kind == "transform":
+                return (f"(CASE WHEN {ssql} IS NULL THEN NULL ELSE (SELECT json_group_array({bsql}) FROM {je}) END)", f"array<{bt or 'string'}>")
+            if kind == "filter":
+                return (f"(CASE WHEN {ssql} IS NULL THEN NULL ELSE (SELECT json_group_array({val}) FROM {je} WHERE {bsql}) END)", st)
+            if kind == "exists":
+                return (f"(CASE WHEN {ssql} IS NULL THEN NULL ELSE EXISTS (SELECT 1 FROM {je} WHERE {bsql}) END)", "boolean")
+            return (f"(CASE WHEN {ssql} IS NULL THEN NULL ELSE NOT EXISTS (SELECT 1 FROM {je} WHERE NOT ({bsql})) END)", "boolean")
+        nm = f"{kind}({src._name}, lambdafunction(...))"
+        return Column(build, nm)
+    G["transform"] = lambda c, f: _hof("transform", c, f)
+    G["filter"] = lambda c, f: _hof("filter", c, f)
+    G["exists"] = lambda c, f: _hof("exists", c, f)
+    G["forall"] = lambda c, f: _hof("forall", c, f)
+
+    def _aggregate(c, initialValue, merge, finish=None):
+        src = _to_col(c)
+        def build(ctx):
+            ssql, st = src._c(ctx)
+            et = array_elem(st) if st and st.startswith("array<") else "string"
+            zsql, zt = _to_col(initialValue)._c(ctx)
+            v = f"__ha{_nid()}"
+            acc = Column(lambda cx: (f"{v}.acc", zt), "acc")
+            x = Column(lambda cx: (f"{v}e.value", et), "x")
+            msql, _ = _to_col(merge(acc, x))._c(ctx)
+            je = f"json_each(CASE WHEN json_valid({ssql}) THEN {ssql} ELSE '[]' END)"
+            rec = (f"(WITH RECURSIVE {v}(n, acc) AS (SELECT 0, {zsql} UNION ALL SELECT {v}.n + 1, {msql} FROM {v} JOIN (SELECT key, value FROM {je}) AS {v}e ON {v}e.key = {v}.n) "
+                   f"SELECT acc FROM {v} ORDER BY n DESC LIMIT 1)")
+            rec = f"(CASE WHEN {ssql} IS NULL THEN NULL ELSE {rec} END)"
+            if finish is not None:
+                fsql, ft = _to_col(finish(Column(lambda cx: (rec, zt), "acc")))._c(ctx)
+                return fsql, ft
+            return rec, zt
+        return Column(build, f"aggregate({src._name}, ...)")
+    G["aggregate"] = G["reduce"] = _aggregate
     G["array_join"] = lambda c, d, nr=None: _fca("array_join", c, [d] + ([nr] if nr else []), "string")
     G["array_sort"] = G["sort_array"] = lambda c, asc=True: _fc("array_sort", [c], keep_type=True)
     G["array_union"] = lambda a, b: _fc("array_union", [a, b], keep_type=True)
@@ -1263,6 +1323,11 @@ class DataFrame:
                     raise AnalysisException(f"The non-aggregating expression \"{c._name}\" is based on columns which are not participating in the GROUP BY clause.\nAdd the columns or the expression to the GROUP BY, aggregate the expression, or use \"any_value({c._name})\" if you do not care which of the values within a group is returned.", "MISSING_AGGREGATION")
         frm = f"({self._sql}) AS _q"
         if explode is not None:
+            own = {f.iname for f in self._fields}
+            def _qual(x):
+                return re.sub(r'(?<![\w.])"((?:[^"]|"")+)"', lambda m: "_q." + m.group(0) if m.group(1).replace('""', '"') in own else m.group(0), x)
+            sel = [(_qual(a) + ' AS "' + b) if not a.startswith(("_je.", "CASE WHEN _je", "CASE _je")) else (a + ' AS "' + b) for a, _, b in (x.rpartition(' AS "') for x in sel)]
+            explode_src = _qual(explode_src)
             jt = "LEFT JOIN" if explode._meta["outer"] else "JOIN"
             frm = f"({self._sql}) AS _q {jt} json_each(CASE WHEN json_valid({explode_src}) THEN {explode_src} ELSE '[]' END) AS _je"
             if explode._meta["outer"]:
@@ -1656,14 +1721,39 @@ class DataFrame:
         return d
 
     def repartition(self, n=None, *cols):
-        d = self._derive(self._sql, self._fields, ("Exchange", f"RoundRobinPartitioning({n})" if isinstance(n, int) else "hashpartitioning"))
-        d._nparts = n if isinstance(n, int) else int(self._s.conf.get("spark.sql.shuffle.partitions"))
+        if not isinstance(n, int):
+            cols = ((n,) if n is not None else ()) + cols
+            n = None
+        np_ = n if n is not None else int(self._s.conf.get("spark.sql.shuffle.partitions"))
+        keys = []
+        for c in cols:
+            if isinstance(c, (list, tuple)):
+                keys += list(c)
+            else:
+                keys.append(c)
+        if keys:
+            exprs = [_to_col(k)._c(self)[0] for k in keys][:5]
+            pid = f"(abs(hash({', '.join(exprs)})) % {np_})"
+            desc = f"hashpartitioning({', '.join(str(getattr(k, '_name', k)) for k in keys)}, {np_})"
+        else:
+            pid = f"((row_number() OVER () - 1) % {np_})"
+            desc = f"RoundRobinPartitioning({np_})"
+        flds = [f for f in self._fields if f.iname != "__pid"]
+        sel = ", ".join(qi(f.iname) for f in flds)
+        d = self._derive(f"SELECT {sel}, {pid} AS __pid FROM ({self._sql})", flds + [Field("__pid", "__pid", "int", hidden=True)], ("Exchange", desc))
+        d._nparts = np_
         return d
 
     def repartitionByRange(self, n=None, *cols):
         return self.repartition(n)
 
     def coalesce(self, n):
+        if any(f.iname == "__pid" for f in self._fields):
+            flds = [f for f in self._fields if f.iname != "__pid"]
+            sel = ", ".join(qi(f.iname) for f in flds)
+            d = self._derive(f"SELECT {sel}, (__pid % {int(n)}) AS __pid FROM ({self._sql})", flds + [Field("__pid", "__pid", "int", hidden=True)], ("Coalesce", str(n)))
+            d._nparts = n
+            return d
         d = self._derive(self._sql, self._fields, ("Coalesce", str(n)))
         d._nparts = n
         return d
@@ -1672,6 +1762,10 @@ class DataFrame:
         self._cached = True
         self._plan.append(("InMemoryRelation", "StorageLevel(disk, memory, deserialized, 1 replicas)"))
         return self
+
+    @property
+    def is_cached(self):
+        return bool(getattr(self, "_cached", False))
 
     def persist(self, storageLevel=None):
         return self.cache()
@@ -2074,7 +2168,7 @@ def explain_plan(df, extended=False):
         elif k == "Join":
             meta = n[2] if len(n) > 2 else {}
             hint = meta.get("hint")
-            if hint == "broadcast" or (thr > 0):
+            if hint == "broadcast" or (thr > 0 and not meta.get("smj")):
                 emit(f"BroadcastHashJoin {d}, BuildRight, false")
                 rscan = next((x[1] for x in (meta.get("right") or []) if x[0] in ("Scan", "SQL", "LocalTableScan")), None)
                 out.append("   " * (ind - 1) + ":- BroadcastExchange HashedRelationBroadcastMode(...), [plan_id=3]  <- lado direito pequeno (< autoBroadcastJoinThreshold) ou hint broadcast")
@@ -2082,8 +2176,19 @@ def explain_plan(df, extended=False):
                     out.append("   " * (ind - 1) + ":     +- FileScan " + rscan)
             else:
                 emit(f"SortMergeJoin {d}")
+                rscan = next((x[1] for x in (meta.get("right") or []) if x[0] in ("Scan", "SQL", "LocalTableScan")), None)
+                if rscan:
+                    out.append("   " * (ind - 1) + ":- Sort [...], false, 0")
+                    out.append("   " * (ind - 1) + ":  +- Exchange hashpartitioning(..., " + str(parts) + "), ENSURE_REQUIREMENTS, [plan_id=6]")
+                    out.append("   " * (ind - 1) + ":     +- FileScan " + rscan)
                 emit(f"Sort [...], false, 0")
                 emit(f"Exchange hashpartitioning(..., {parts}), ENSURE_REQUIREMENTS, [plan_id=4]")
+        elif k == "Window":
+            emit(f"Window {d}")
+            emit("Sort [...], false, 0")
+            emit(f"Exchange hashpartitioning(..., {parts}), ENSURE_REQUIREMENTS, [plan_id=7]" if "nada" not in d else "Exchange SinglePartition, ENSURE_REQUIREMENTS, [plan_id=7]  <- sem PARTITION BY: tudo numa partição só")
+        elif k == "TakeOrderedAndProject":
+            emit(f"TakeOrderedAndProject{d}")
         elif k == "GlobalLimit":
             emit(f"CollectLimit {d}")
         elif k == "Exchange":
@@ -3439,9 +3544,11 @@ class SparkSession(SqlEngine):
             for v, t in zip(r, types):
                 if verifySchema and v is not None and schema is not None and not isinstance(schema, (list, tuple)):
                     pt = py_type_of(v)
-                    ok = (pt == t) or (pt == "bigint" and t in ("int", "bigint", "smallint", "tinyint", "double", "float")) or (pt == "double" and (t in ("double", "float") or t.startswith("decimal"))) or (pt and pt.startswith("array") and t.startswith("array")) or (pt and pt.startswith("struct") and t.startswith("struct")) or (pt == "date" and t == "date") or (t.startswith("decimal") and pt in ("decimal(38,18)", "bigint"))
+                    ok = (pt == t) or (pt == "bigint" and t in ("int", "bigint", "smallint", "tinyint", "double", "float")) or (pt == "double" and (t in ("double", "float") or t.startswith("decimal"))) or (pt and pt.startswith("array") and t.startswith("array")) or (pt and pt.startswith("struct") and t.startswith("struct")) or (pt == "date" and t == "date") or (t.startswith("decimal") and pt in ("decimal(38,18)", "bigint")) or (t.startswith("map") and isinstance(v, dict)) or (t.startswith("struct") and isinstance(v, (tuple, dict)))
                     if not ok:
                         raise PySparkTypeError(f"[FIELD_DATA_TYPE_UNACCEPTABLE] {long_type(t).title()}Type() can not accept object {v!r} in type {type(v).__name__}.")
+                if t and t.startswith("struct<") and isinstance(v, tuple) and not hasattr(v, "asDict"):
+                    v = dict(zip([n for n, _ in struct_fields(t)], v))
                 out.append(to_sql(v))
             conv.append(out)
         tn = f"r_{self.cat.next_id()}"

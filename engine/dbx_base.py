@@ -52,7 +52,11 @@ TYPE_ALIASES = {
 
 def norm_type(t):
     t = (t or "").strip()
-    tl = t.lower().replace(" ", "")
+    tl = re.sub(r"\s+", " ", t.lower())
+    if re.match(r"(array|struct|map)\s*<", tl):
+        tl = re.sub(r"\s*:\s*", ":", tl)
+        tl = re.sub(r"([<,])\s*(`?\w+`?)\s+(?=[a-z])", r"\1\2:", tl)
+    tl = tl.replace(" ", "").replace("`", "")
     if tl.startswith("decimal") or tl.startswith("numeric") or tl.startswith("dec"):
         m = re.match(r"(?:decimal|numeric|dec)(?:\((\d+),(\d+)\))?", tl)
         if m and m.group(1):
@@ -156,7 +160,7 @@ def from_sql(v, t):
     return v
 
 def to_rowish(obj, t):
-    from dbx_core import Row
+    from dbx_df import Row
     if obj is None:
         return None
     if t.startswith("array<"):

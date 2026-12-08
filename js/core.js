@@ -381,7 +381,7 @@ const attrs = s => { const o = {}; s.replace(/(\w+)=("([^"]*)"|\S+)/g, (_, k, v,
 A.loadContent = async () => {
   const get = async f => { const r = await fetch('content/' + f); if (!r.ok) throw new Error(f); return r.text(); };
   const [les, labs, quiz, proj, games, gout] = await Promise.all([get('lessons.md'), get('labs.md'), get('quiz.md'), get('projects.md').catch(() => ''), get('games.md').catch(() => ''), get('games_out.json').catch(() => '{}')]);
-  try { A.C.games = A.parseGames ? A.parseGames(games, JSON.parse(gout)) : []; } catch (e) { console.error(e); A.C.games = []; }
+  try { A.C.gameOuts = JSON.parse(gout); A.C.games = A.parseGames ? A.parseGames(games, A.C.gameOuts) : []; } catch (e) { console.error(e); A.C.games = []; }
   A.C.lessons = les.split(/^# @lesson /m).slice(1).map(b => { const nl = b.indexOf('\n'); const a = attrs(b.slice(0, nl)); return { id: a.id, domain: +a.domain, title: a.title, body: b.slice(nl + 1) }; });
   const secsOf = body => { const secs = {}; body.split(/^## /m).slice(1).forEach(s => { const k = s.indexOf('\n'); secs[s.slice(0, k).trim()] = s.slice(k + 1); }); return secs; };
   const fences = t => [...(t || '').matchAll(/```(\w+)([^\n]*)\n([\s\S]*?)```/g)].map(m => ({ lang: m[1], attrs: m[2], code: m[3].replace(/\n$/, '') }));
@@ -401,12 +401,13 @@ A.loadContent = async () => {
     for (const l of ls.slice(1)) { if (/^- \[[ x]\] /.test(l)) { if (l[3] === 'x') ans = opts.length; opts.push(l.slice(6)); } else if (/^> /.test(l)) exp += l.slice(2) + ' '; else if (!opts.length && l.trim()) qlines.push(l); }
     return { id: 'q' + k, d, q: qlines.join('\n'), opts, ans, exp: exp.trim() };
   });
+  if (A.loadCourses) await A.loadCourses();
   A.C.flash = quiz.split('\n').filter(l => l.startsWith('F d=')).map((l, k) => { const p = l.split(' | '); return { id: 'f' + k, d: +p[0].slice(4), front: p[1], back: p.slice(2).join(' | ') }; });
 };
 
 /* ---------- roteamento ---------- */
 A.views = {};
-A.TAB = { jogo: 'praticar', aprender: 'trilha', modulo: 'trilha', checkpoint: 'trilha', notebook: 'laboratorio', workspace: 'laboratorio', projeto: 'projetos', etapa: 'projetos' };
+A.TAB = { jogo: 'praticar', curso: 'trilha', cmod: 'trilha', clicao: 'trilha', aprender: 'trilha', modulo: 'trilha', checkpoint: 'trilha', notebook: 'laboratorio', workspace: 'laboratorio', projeto: 'projetos', etapa: 'projetos' };
 A.view = null;
 A.go = (name, arg) => {
   if (!A.views[name]) name = 'trilha';

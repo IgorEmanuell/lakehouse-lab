@@ -577,8 +577,169 @@ SCALARS = {
     "current_catalog": [0], "current_schema": [0], "current_database": [0], "current_version": [0],
     "input_file_name": [0], "spark_partition_id": [0], "typeof_spark": [1], "ascii": [1], "base64": [1],
     "isnan": [1], "nanvl": [2], "array_size": [1], "array_max": [1], "array_min": [1], "flatten": [1],
+    "array_intersect": [2], "array_except": [2], "regexp_count": [2], "format_string": list(range(1, 10)), "printf": list(range(1, 10)), "sequence": [2, 3],
+    "spark_date_part": [2], "spark_tsdiff": [3], "spark_tsadd": [3], "make_date": [3], "next_day": [2], "dayname": [1],
+    "try_to_number": [1, 2], "to_number": [1, 2], "mod": [2], "pmod": [2],
     "slice": [3], "arrays_zip": [2], "map_keys": [1], "map_values": [1], "array_position": [2], "array_remove": [2],
 }
+
+
+_UNITS = {"YEAR": "year", "YEARS": "year", "YYYY": "year", "Y": "year", "MONTH": "month", "MONTHS": "month", "MON": "month", "MM": "month",
+          "DAY": "day", "DAYS": "day", "D": "day", "DD": "day", "HOUR": "hour", "HOURS": "hour", "H": "hour", "MINUTE": "minute", "MINUTES": "minute",
+          "SECOND": "second", "SECONDS": "second", "S": "second", "WEEK": "week", "WEEKS": "week", "W": "week", "QUARTER": "quarter", "QUARTERS": "quarter",
+          "DAYOFWEEK": "dow", "DOW": "dow", "DAYOFYEAR": "doy", "DOY": "doy"}
+
+def spark_date_part(unit, v):
+    t = _ts(v)
+    if t is None or unit is None:
+        return None
+    u = _UNITS.get(str(unit).upper(), str(unit).lower())
+    return {"year": t.year, "month": t.month, "day": t.day, "hour": t.hour, "minute": t.minute, "second": t.second,
+            "week": t.isocalendar()[1], "quarter": (t.month - 1) // 3 + 1, "dow": _wd(t), "doy": t.timetuple().tm_yday}.get(u)
+
+def spark_tsdiff(unit, a, b):
+    x, y = _ts(a), _ts(b)
+    if x is None or y is None:
+        return None
+    u = _UNITS.get(str(unit).upper(), "day")
+    if u in ("year", "month", "quarter"):
+        m = (y.year - x.year) * 12 + (y.month - x.month)
+        if (y.day, y.hour, y.minute, y.second) < (x.day, x.hour, x.minute, x.second) and m > 0:
+            m -= 1
+        return m // 12 if u == "year" else (m // 3 if u == "quarter" else m)
+    sec = (y - x).total_seconds()
+    return int(sec // {"week": 604800, "day": 86400, "hour": 3600, "minute": 60}.get(u, 1))
+
+def spark_tsadd(unit, n, v):
+    t = _ts(v)
+    if t is None or n is None:
+        return None
+    u = _UNITS.get(str(unit).upper(), "day")
+    if u in ("year", "month", "quarter"):
+        k = int(n) * {"year": 12, "month": 1, "quarter": 3}[u]
+        y, m = divmod(t.month - 1 + k, 12)
+        t = t.replace(year=t.year + y, month=m + 1, day=min(t.day, calendar.monthrange(t.year + y, m + 1)[1]))
+    else:
+        t = t + datetime.timedelta(seconds=int(n) * {"week": 604800, "day": 86400, "hour": 3600, "minute": 60}.get(u, 1))
+    if len(str(v).strip()) == 10 and u in ("year", "month", "quarter", "week", "day"):
+        return t.date().isoformat()
+    return t.isoformat(" ")
+
+def make_date(y, m, d):
+    try:
+        return datetime.date(int(y), int(m), int(d)).isoformat()
+    except Exception:
+        return None
+
+_DOW = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+
+def next_day(v, dow):
+    d = _d(v)
+    if d is None or dow is None:
+        return None
+    k = next((n for n, x in enumerate(_DOW) if str(dow).upper().startswith(x)), None)
+    if k is None:
+        return None
+    delta = (k - d.weekday()) % 7 or 7
+    return (d + datetime.timedelta(days=delta)).isoformat()
+
+def try_to_number(v, fmt=None):
+    if v is None:
+        return None
+    s = str(v).strip().replace(",", "").replace("$", "").replace("R", "")
+    try:
+        f = float(s)
+    except ValueError:
+        return None
+    return int(f) if f == int(f) and "." not in s else f
+
+def typeof_spark(x):
+    if x is None:
+        return "void"
+    if isinstance(x, bool):
+        return "boolean"
+    if isinstance(x, int):
+        return "int" if -2**31 <= x < 2**31 else "bigint"
+    if isinstance(x, float):
+        return "double"
+    s = str(x)
+    if s[:1] in "[{":
+        return "array<string>" if s[:1] == "[" else "struct"
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return "date"
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?", s):
+        return "timestamp"
+    return "string"
+
+def _corr_final(st, kind):
+    l = [p for p in (json.loads(st) if st else []) if p[0] is not None and p[1] is not None]
+    n = len(l)
+    if n < 2:
+        return None
+    mx = sum(float(a) for a, _ in l) / n
+    my = sum(float(b) for _, b in l) / n
+    cov = sum((float(a) - mx) * (float(b) - my) for a, b in l)
+    if kind == "corr":
+        sx = math.sqrt(sum((float(a) - mx) ** 2 for a, _ in l))
+        sy = math.sqrt(sum((float(b) - my) ** 2 for _, b in l))
+        return None if sx == 0 or sy == 0 else cov / (sx * sy)
+    return cov / (n if kind == "pop" else n - 1)
+
+def _pairs(st, a, b):
+    l = json.loads(st) if st else []
+    l.append([a, b])
+    return json.dumps(l)
+
+def array_intersect(a, b):
+    l1, l2 = _jl(a), _jl(b)
+    if l1 is None or l2 is None:
+        return None
+    out = []
+    for x in l1:
+        if x in l2 and x not in out:
+            out.append(x)
+    return _jd(out)
+
+def array_except(a, b):
+    l1, l2 = _jl(a), _jl(b)
+    if l1 is None or l2 is None:
+        return None
+    out = []
+    for x in l1:
+        if x not in l2 and x not in out:
+            out.append(x)
+    return _jd(out)
+
+def regexp_count(s, p):
+    if s is None or p is None:
+        return None
+    return len(re.findall(_jre(p), str(s)))
+
+def _jre(p):
+    return str(p)
+
+def format_string(fmt, *a):
+    if fmt is None:
+        return None
+    try:
+        return str(fmt) % tuple(a)
+    except Exception:
+        return None
+
+def sequence(a, b, step=None):
+    if a is None or b is None:
+        return None
+    da, db = _d(a) if isinstance(a, str) else None, _d(b) if isinstance(b, str) else None
+    if da is not None and db is not None:
+        st = int(step) if step is not None else (1 if db >= da else -1)
+        out, cur = [], da
+        while (cur <= db if st > 0 else cur >= db) and len(out) < 100000:
+            out.append(cur.isoformat())
+            cur += datetime.timedelta(days=st)
+        return _jd(out)
+    a, b = int(a), int(b)
+    st = int(step) if step is not None else (1 if b >= a else -1)
+    return _jd(list(range(a, b + (1 if st > 0 else -1), st)))
 
 _mono = [0]
 
@@ -630,7 +791,13 @@ def impl(name):
         "current_catalog": lambda: STATE.get("catalog", "main"), "current_schema": lambda: STATE.get("schema", "default"),
         "current_database": lambda: STATE.get("schema", "default"), "current_version": lambda: "16.4 LTS (simulado)",
         "input_file_name": lambda: STATE.get("input_file", ""), "spark_partition_id": lambda: 0,
-        "typeof_spark": lambda x: type(x).__name__, "ascii": fn1(lambda s: ord(str(s)[0]) if str(s) else 0),
+        "array_intersect": array_intersect, "array_except": array_except, "regexp_count": regexp_count, "format_string": format_string,
+        "printf": format_string, "sequence": sequence,
+        "typeof_spark": typeof_spark, "spark_date_part": spark_date_part, "spark_tsdiff": spark_tsdiff, "spark_tsadd": spark_tsadd,
+        "make_date": make_date, "next_day": next_day, "dayname": _part(lambda t: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][t.weekday()]),
+        "try_to_number": try_to_number, "to_number": try_to_number,
+        "mod": lambda a, b: None if a is None or not b else math.fmod(a, b) if isinstance(a, float) or isinstance(b, float) else int(math.fmod(a, b)),
+        "pmod": lambda a, b: None if a is None or not b else a % b, "ascii": fn1(lambda s: ord(str(s)[0]) if str(s) else 0),
         "base64": fn1(lambda s: __import__("base64").b64encode(str(s).encode()).decode()),
         "isnan": lambda x: int(isinstance(x, float) and math.isnan(x)), "nanvl": lambda a, b: b if isinstance(a, float) and math.isnan(a) else a,
         "array_max": _aj(lambda l: max([x for x in l if x is not None], default=None)),
@@ -676,6 +843,9 @@ AGGS = {
     "max_by": (2, lambda st, v, k: _maxby(st, v, k, 1), lambda st: json.loads(st)[0] if st else None),
     "min_by": (2, lambda st, v, k: _maxby(st, v, k, -1), lambda st: json.loads(st)[0] if st else None),
     "percentile_approx": (2, lambda st, v, p: _pct_step(st, v, p), lambda st: _pct_final(st)),
+    "corr": (2, _pairs, lambda st: _corr_final(st, "corr")),
+    "covar_samp": (2, _pairs, lambda st: _corr_final(st, "samp")),
+    "covar_pop": (2, _pairs, lambda st: _corr_final(st, "pop")),
     "percentile": (2, lambda st, v, p: _pct_step(st, v, p), lambda st: _pct_final(st)),
 }
 

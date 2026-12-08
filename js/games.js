@@ -44,7 +44,7 @@ const writeOk = (g, v) => { const c = canon(v); return g.accept.some(a => a.star
 
 /* ---------- estado e progresso ---------- */
 const gDone = id => !!(P().games[id] && P().games[id].ok);
-A.gameStats = d => { const gs = A.C.games.filter(g => !d || g.domain === d); return { total: gs.length, done: gs.filter(g => gDone(g.id)).length }; };
+A.gameStats = d => { const gs = A.C.games.filter(g => !g.course && (!d || g.domain === d)); return { total: gs.length, done: gs.filter(g => gDone(g.id)).length }; };
 const xp = () => Object.entries(P().games).reduce((s, [id, r]) => { const g = A.C.games.find(x => x.id === id); return s + (r.ok && g ? (r.tries <= 1 ? 15 : r.tries <= 2 ? 10 : 5) * g.level : 0); }, 0);
 const streak = () => { let s = 0; const h = (P().gameLog || []).slice().reverse(); for (const x of h) { if (x) s++; else break; } return s; };
 A.gameXP = xp;
@@ -56,17 +56,18 @@ A.gamesHome = (body, inScope) => {
   <p class="muted">Código de verdade, do jeito que se escreve no trabalho. Acertar de primeira vale mais pontos. Depois de acertar, você vê a saída que o código produz.</p>
   <div class="list"><button data-mix><span class="ico" style="color:var(--acc)">${A.icon('play')}</span><span class="grow"><span class="t">Sessão rápida (5 desafios)</span><br><span class="s">Mistura os que você ainda não fez nas seções ${inScope(0) ? 'todas' : 'liberadas'}</span></span></button>
   ${A.DOMAINS.map(d => { const s = A.gameStats(d.n); const ok = inScope(d.n); return `<button data-d="${d.n}" ${ok && s.total ? '' : 'disabled class="locked"'}><span class="ico">${d.n}</span><span class="grow"><span class="t">${esc(d.name)}</span><br><span class="s">${!s.total ? 'Em breve' : ok ? `${s.done} de ${s.total} feitos` : `Libera quando você começar o módulo ${d.n}`}</span></span>${ok && s.total ? `<span class="minibar"><i style="width:${Math.round(s.done * 100 / s.total)}%"></i></span>` : ''}</button>`; }).join('')}</div>`;
-  body.querySelector('[data-mix]').onclick = () => { const pool = A.C.games.filter(g => inScope(g.domain)); const todo = shuffle(pool.filter(g => !gDone(g.id))); const ids = todo.concat(shuffle(pool.filter(g => gDone(g.id)))).slice(0, 5).map(g => g.id); if (!ids.length) return A.toast('Nenhum desafio liberado ainda'); A.S.gameRun = { ids, k: 0, title: 'Sessão rápida', right: 0 }; A.save(); A.go('jogo'); };
+  body.querySelector('[data-mix]').onclick = () => { const pool = A.C.games.filter(g => !g.course && inScope(g.domain)); const todo = shuffle(pool.filter(g => !gDone(g.id))); const ids = todo.concat(shuffle(pool.filter(g => gDone(g.id)))).slice(0, 5).map(g => g.id); if (!ids.length) return A.toast('Nenhum desafio liberado ainda'); A.S.gameRun = { ids, k: 0, title: 'Sessão rápida', right: 0 }; A.save(); A.go('jogo'); };
   body.querySelectorAll('[data-d]').forEach(b => b.onclick = () => A.startGames(+b.dataset.d));
+  if (A.courseGamesHome) A.courseGamesHome(body);
 };
-A.startGames = n => { const gs = A.C.games.filter(g => g.domain === n).sort((a, b) => a.level - b.level); const todo = gs.filter(g => !gDone(g.id)); const ids = (todo.length ? todo : gs).map(g => g.id); A.S.gameRun = { ids, k: 0, title: `Desafios do módulo ${n}`, right: 0, back: n }; A.save(); A.go('jogo'); };
+A.startGames = n => { const gs = A.C.games.filter(g => !g.course && g.domain === n).sort((a, b) => a.level - b.level); const todo = gs.filter(g => !gDone(g.id)); const ids = (todo.length ? todo : gs).map(g => g.id); A.S.gameRun = { ids, k: 0, title: `Desafios do módulo ${n}`, right: 0, back: n }; A.save(); A.go('jogo'); };
 
 /* ---------- tela do desafio ---------- */
 A.views.jogo = (main, arg) => {
   let R = A.S.gameRun;
   if (arg) { R = A.S.gameRun = { ids: [arg], k: 0, title: 'Desafio', right: 0 }; }
   if (!R || !R.ids.length) return A.go('praticar', 'jogos');
-  const back = () => { A.S.gameRun = null; A.save(); R.back ? A.go('modulo', R.back) : A.go('praticar', 'jogos'); };
+  const back = () => { A.S.gameRun = null; A.save(); const b = R.back; typeof b === 'string' && b.startsWith('c:') ? A.go('cmod', b.slice(2)) : b ? A.go('modulo', b) : A.go('praticar', 'jogos'); };
   if (R.k >= R.ids.length) {
     A.setTitle('Fim da sessão');
     main.innerHTML = `<div class="hero"><h2>${R.right} de ${R.ids.length} de primeira</h2><p>${R.right === R.ids.length ? 'Perfeito. Você já escreve esse código sem consultar.' : 'Os que exigiram mais tentativas valem uma revisão na lição correspondente.'}</p></div>
@@ -78,7 +79,7 @@ A.views.jogo = (main, arg) => {
   let tries = 0, solved = false;
   main.innerHTML = `<div class="crumbs"><button data-back>${A.icon('back', 'width="16" height="16"')} ${esc(R.title)}</button><span class="grow"></span><span class="small muted">${R.k + 1} de ${R.ids.length}</span></div>
   <div class="next-bar" style="margin:0 0 12px"><i style="width:${Math.round(R.k * 100 / R.ids.length)}%"></i></div>
-  <div class="card game"><div class="row"><span class="domain-tag grow">${TYPES[g.type][0]} · módulo ${g.domain}</span><span class="badge">${'●'.repeat(g.level)}${'○'.repeat(3 - g.level)}</span></div>
+  <div class="card game"><div class="row"><span class="domain-tag grow">${TYPES[g.type][0]} · ${g.course ? esc(A.COURSES[g.course].name) + ' · ' : ''}módulo ${g.domain}</span><span class="badge">${'●'.repeat(g.level)}${'○'.repeat(3 - g.level)}</span></div>
     <h3 style="margin:6px 0">${esc(g.title)}</h3><div class="md">${A.md(g.prompt)}</div>
     <p class="small muted" style="margin-top:0">${TYPES[g.type][1]}</p>
     <div id="gwork"></div>

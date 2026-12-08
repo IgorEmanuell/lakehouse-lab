@@ -39,13 +39,14 @@ A.goNext = (n, fromId) => {
 const KIND = { lesson: ['Lição', 'learn'], lab: ['Lab prático', 'nb'], check: ['Checkpoint', 'check'] };
 
 /* ---------- Trilha ---------- */
-A.views.trilha = main => {
+A.views.trilha = (main, arg) => {
+  if (arg !== 'cert' && A.S.track && A.S.track !== 'cert' && A.COURSES && A.COURSES[A.S.track]) return A.go('curso', A.S.track);
   A.setTitle('Trilha');
   const nx = A.nextStep();
   const total = A.DOMAINS.reduce((a, d) => { const p = A.modProgress(d.n); return [a[0] + p.done, a[1] + p.total]; }, [0, 0]);
   const un = A.unlocked ? A.unlocked() : new Set(); const dueFlash = A.C.flash.filter(f => (A.S.practiceScope === 'tudo' || un.has(f.d)) && ((P().flash[f.id] || {}).due || 0) <= Date.now()).length;
   const lastEx = P().exams.slice(-1)[0];
-  main.innerHTML = `
+  main.innerHTML = `${A.trackSwitch ? A.trackSwitch('cert') : ''}
   <section class="next">
     <div class="small next-k">${nx ? (total[0] ? 'Continue de onde parou' : 'Comece por aqui') : 'Trilha completa'}</div>
     ${nx ? `<h2>${esc(nx.title)}</h2>
@@ -71,6 +72,7 @@ A.views.trilha = main => {
       ${p.done ? `<span class="minibar"><i style="width:${p.pc}%"></i></span>` : ''}</span></button></li>`; }).join('')}
     <li class="stop final ${lastEx && lastEx.score >= 80 ? 'done' : ''}"><button data-final><span class="node">${A.icon('quiz')}</span><span class="grow"><span class="mod-tag">Reta final</span><span class="t">Simulado completo</span><span class="s">45 questões em 90 minutos, no peso de cada seção. Repita até passar de 80% com folga.</span></span></button></li>
   </ol>`;
+  if (A.wireTrackSwitch) A.wireTrackSwitch(main);
   const g = $('#gonext'); if (g) g.onclick = () => nx.go();
   const gs = $('#gosim'); if (gs) gs.onclick = () => A.go('praticar', 'simulado');
   main.querySelectorAll('[data-m]').forEach(b => b.onclick = () => A.go('modulo', +b.dataset.m));

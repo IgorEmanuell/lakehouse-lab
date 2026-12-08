@@ -167,6 +167,31 @@ class Rewriter:
 
     def rw(self, toks):
         L = [t for t in toks if t.k != "comment"]
+        U = {t.u for t in L if t.k == "id"}
+        star_ex = any(t.v == "*" and t.k == "op" for t in L) and "EXCEPT" in U
+        if U & {"QUALIFY", "SEMI", "ANTI", "ROLLUP", "CUBE", "SETS", "INTERVAL"} or star_ex:
+            S = [t for t in L if t.k != "ws"]
+            if U & {"SEMI", "ANTI"}:
+                S = xf_semi_anti(S)
+            if star_ex:
+                S = xf_star_except(S, self._cols_of)
+            if U & {"ROLLUP", "CUBE", "SETS"}:
+                S = xf_grouping_sets(S)
+            if "QUALIFY" in U:
+                S = xf_qualify(S)
+            if "INTERVAL" in U:
+                S = xf_interval(S)
+            L = _sp(S)
+        if "DISTINCT" in U and "IS" in U:
+            S = [t for t in L if t.k != "ws"]
+            out2, k = [], 0
+            while k < len(S):
+                if S[k].u == "IS" and k + 2 < len(S) and S[k + 1].u == "DISTINCT" and S[k + 2].u == "FROM":
+                    out2.append(Tok("raw", " IS NOT ")); k += 3; continue
+                if S[k].u == "IS" and k + 3 < len(S) and S[k + 1].u == "NOT" and S[k + 2].u == "DISTINCT" and S[k + 3].u == "FROM":
+                    out2.append(Tok("raw", " IS ")); k += 4; continue
+                out2.append(S[k]); k += 1
+            L = _sp(out2)
         if any(t.k == "id" and t.u == "ALL" for t in L):
             L = group_by_all(L)
         if any(t.v == "[" for t in L):
@@ -244,7 +269,7 @@ class Rewriter:
                 if t.v == "(":
                     depth += 1
                     from_mode[depth] = False
-                    fn_paren[depth] = prev is not None and prev.k == "id" and prev.u not in KEYWORDS
+                    fn_paren[depth] = prev is not None and prev.k == "id" and prev.u not in KEYWORDS and prev.u != "EXISTS"
                     out.append("(")
                 elif t.v == ")":
                     from_mode[depth] = False
@@ -308,6 +333,8 @@ class Rewriter:
                     out.append(t.v)
                 elif u in ("RLIKE", "REGEXP") and nt is not None and nt.v != "(":
                     out.append(" REGEXP ")
+                elif u == "DIV" and prev is not None and nt is not None:
+                    out.append(" / ")
                 elif u == "ILIKE":
                     out.append(" LIKE ")
                 elif u in ("DATE", "TIMESTAMP", "TIMESTAMP_NTZ") and nt is not None and nt.k == "str":
@@ -345,6 +372,46 @@ class Rewriter:
                         continue
                     if low in ("explode", "explode_outer", "posexplode"):
                         raise AnalysisException("No simulador, explode() em SQL funciona na lista do SELECT (SELECT id, explode(arr) AS x FROM t) ou com LATERAL VIEW. Para outros usos, use F.explode na API Python.", "UNSUPPORTED_IN_SIMULATOR")
+                    if low in ("position", "extract", "timestampdiff", "timestampadd", "date_part", "datepart", "date_diff", "datediff", "dateadd", "date_add", "trunc", "date_trunc"):
+                        e = self.match_paren(L, nj)
+                        inner = [x for x in L[nj + 1:e] if x.k != "ws"]
+                        args = split_commas(inner)
+                        r = None
+                        if low == "position" and len(args) == 1:
+                            k = next((k for k, x in enumerate(inner) if x.u == "IN"), None)
+                            if k is not None:
+                                r = f"locate({self.rw(inner[:k])}, {self.rw(inner[k + 1:])})"
+                        elif low == "extract":
+                            k = next((k for k, x in enumerate(inner) if x.u == "FROM"), None)
+                            if k is not None:
+                                r = f"spark_date_part({sql_str(inner[0].v.upper())}, {self.rw(inner[k + 1:])})"
+                        elif low in ("date_part", "datepart") and len(args) == 2:
+                            r = f"spark_date_part({sql_str((str_value(args[0][0]) if args[0][0].k == 'str' else args[0][0].v).upper())}, {self.rw(args[1])})"
+                        elif low in ("timestampdiff", "date_diff", "datediff") and len(args) == 3 and args[0][0].k == "id":
+                            r = f"spark_tsdiff({sql_str(args[0][0].v.upper())}, {self.rw(args[1])}, {self.rw(args[2])})"
+                        elif low in ("timestampadd", "dateadd", "date_add") and len(args) == 3 and args[0][0].k == "id":
+                            r = f"spark_tsadd({sql_str(args[0][0].v.upper())}, {self.rw(args[1])}, {self.rw(args[2])})"
+                        if r is not None:
+                            out.append(r)
+                            i = e + 1
+                            prev = L[e]
+                            continue
+                    if low == "struct":
+                        e = self.match_paren(L, nj)
+                        inner = [x for x in L[nj + 1:e] if x.k != "ws"]
+                        parts = []
+                        for n, a in enumerate(split_commas(inner), 1):
+                            k = next((k for k, x in enumerate(a) if x.u == "AS" and x.k == "id"), None)
+                            if k is not None and k == len(a) - 2:
+                                parts.append(sql_str(ident_value(a[-1])) + ", " + self.rw(_sp(a[:k])))
+                            elif a and all(x.k in ("id", "qid") or x.v == "." for x in a):
+                                parts.append(sql_str(ident_value(a[-1])) + ", " + self.rw(_sp(a)))
+                            else:
+                                parts.append(sql_str(f"col{n}") + ", " + self.rw(_sp(a)))
+                        out.append("named_struct(" + ", ".join(parts) + ")")
+                        i = e + 1
+                        prev = L[e]
+                        continue
                     if low in ("isnull", "isnotnull"):
                         e = self.match_paren(L, nj)
                         out.append("((" + self.rw(L[nj + 1:e]) + (") IS NULL)" if low == "isnull" else ") IS NOT NULL)"))
@@ -373,6 +440,10 @@ class Rewriter:
             prev = t
             i += 1
         return "".join(out)
+
+    def _cols_of(self, toks):
+        sub = Rewriter(self.s, self.ctx_cols).rw(_sp(toks))
+        return list(self.s.q(f"SELECT * FROM ({sub}) LIMIT 0")[0])
 
     def _struct_path(self, L, i, nj):
         path = []
@@ -710,10 +781,78 @@ class Rewriter:
                     elif depth == 0 and frm is not None and out[b].k == "id" and out[b].u in ("WHERE", "GROUP", "ORDER", "LIMIT", "HAVING", "UNION", "WINDOW", "QUALIFY"):
                         stop = b
                         break
+                if sel is not None and frm is None:
+                    at = stop if stop is not None else len(out)
+                    out = out[:at] + [Tok("ws", " "), Tok("id", "FROM"), Tok("ws", " "), Tok("op", "("), Tok("id", "SELECT"), Tok("ws", " "), Tok("num", "1"), Tok("op", ")"), Tok("ws", " "), Tok("id", "__one"), Tok("ws", " ")] + out[at:]
+                    frm = at + 1
+                    if stop is not None:
+                        stop += 11
                 if sel is None or frm is None:
                     k += 1
                     continue
                 stop = stop if stop is not None else len(out)
+                # json_each expõe colunas id/key/value/...: qualifica essas referências soltas com o alias da fonte
+                AMB = {"id", "key", "value", "type", "atom", "parent", "fullkey", "path"}
+                f1 = self.sig(out, frm)
+                src_alias = None
+                def _flat0(a, z):
+                    d0, res = 0, []
+                    for b in range(a, z):
+                        if out[b].v == "(":
+                            d0 += 1
+                        elif out[b].v == ")":
+                            d0 -= 1
+                        elif d0 == 0:
+                            res.append(out[b])
+                    return res
+                if f1 is not None and not any(x.v == "," or x.u == "JOIN" for x in _flat0(f1, stop)):
+                    if out[f1].v == "(":
+                        e1 = self.match_paren(out, f1)
+                        a1 = self.sig(out, e1)
+                        if a1 is not None and a1 < stop and out[a1].u == "AS":
+                            a1 = self.sig(out, a1)
+                        if a1 is not None and a1 < stop and out[a1].k in ("id", "qid") and out[a1].u not in KEYWORDS:
+                            src_alias = ident_value(out[a1])
+                        else:
+                            src_alias = "__src"
+                            out = out[:e1 + 1] + [Tok("ws", " "), Tok("id", "__src")] + out[e1 + 1:]
+                            stop += 2
+                    elif out[f1].k in ("id", "qid"):
+                        b = f1
+                        while self.sig(out, b) is not None and out[self.sig(out, b)].v == "." :
+                            b = self.sig(out, self.sig(out, b))
+                        src_alias = ident_value(out[b])
+                        a1 = self.sig(out, b)
+                        if a1 is not None and a1 < stop and out[a1].u == "AS":
+                            a1 = self.sig(out, a1)
+                        if a1 is not None and a1 < stop and out[a1].k in ("id", "qid") and out[a1].u not in KEYWORDS:
+                            src_alias = ident_value(out[a1])
+                if src_alias is not None:
+                    d0, rend = 0, len(out)
+                    for b in range(frm, len(out)):
+                        if out[b].v == "(":
+                            d0 += 1
+                        elif out[b].v == ")":
+                            if d0 == 0:
+                                rend = b
+                                break
+                            d0 -= 1
+                        elif d0 == 0 and out[b].u in ("UNION", "INTERSECT", "EXCEPT", "MINUS"):
+                            rend = b
+                            break
+                    src_end = stop
+                    for b in range(f1, stop):
+                        if out[b].k != "ws" and out[b].u in ("WHERE", "GROUP", "HAVING", "ORDER", "LIMIT"):
+                            src_end = b
+                            break
+                    OKPREV = {"SELECT", "WHERE", "AND", "OR", "NOT", "ON", "BY", "WHEN", "THEN", "ELSE", "DISTINCT", "IN", "IS", "BETWEEN", "CASE", "HAVING"}
+                    for b in list(range(sel + 1, frm)) + list(range(src_end, rend)):
+                        tb = out[b]
+                        if tb.k in ("id", "qid") and ident_value(tb).lower() in AMB and not (o <= b <= c):
+                            pv = next((out[x] for x in range(b - 1, -1, -1) if out[x].k != "ws"), None)
+                            nx = self.sig(out, b)
+                            if (pv is None or (pv.k == "op" and pv.v not in (")", ".")) or (pv.k == "id" and pv.u in OKPREV)) and (nx is None or out[nx].v not in (".", "(")):
+                                out[b] = Tok("raw", f"{qi(src_alias)}.{qi(ident_value(tb))}")
                 ea = f"__ex{k}"
                 q = self.sig(out, c)
                 alias_given = q is not None and (out[q].u == "AS" or (out[q].k in ("id", "qid") and out[q].u not in KEYWORDS))
@@ -786,6 +925,17 @@ class Rewriter:
             for c in cols:
                 if c[1] and str(c[1]).startswith("struct<"):
                     self.ctx_cols.setdefault(c[0].lower(), c[1])
+        for k, t in enumerate(sig):
+            if t.k == "id" and t.u in ("NAMED_STRUCT", "STRUCT", "FROM_JSON") and k + 1 < len(sig) and sig[k + 1].v == "(":
+                try:
+                    e = self.match_paren(sig, k + 1)
+                except ParseException:
+                    continue
+                a = e + 1
+                if a < len(sig) and sig[a].u == "AS":
+                    a += 1
+                if a < len(sig) and sig[a].k in ("id", "qid") and sig[a].u not in KEYWORDS:
+                    self.ctx_cols.setdefault(ident_value(sig[a]).lower(), "struct<>")
 
     def _name_at(self, L, i):
         parts = [ident_value(L[i])]
@@ -1156,7 +1306,15 @@ class SqlEngine:
             toks = tokenize("SELECT * FROM " + ".".join(qi(p) for p in parts))
         rw = Rewriter(self, ctx_cols)
         sql = rw.rw(toks)
-        df = DataFrame._from_sql(self, sql, metas=rw.metas, plan=[("SQL", detok(toks).strip()[:80])])
+        try:
+            pn = sql_plan_nodes(self, toks)
+        except Exception:
+            pn = None
+        df = DataFrame._from_sql(self, sql, metas=rw.metas, plan=pn or [("SQL", detok(toks).strip()[:80])])
+        self._infer_complex(df, toks)
+        if any(f.name == "__qualify" for f in df._fields):
+            keep = [f.name for f in df._fields if f.name != "__qualify" and not getattr(f, "hidden", False)]
+            df = DataFrame._from_sql(self, "SELECT " + ", ".join(qi(c) for c in keep) + f" FROM ({sql})", metas=rw.metas, plan=[("SQL", detok(toks).strip()[:80])])
         # CAST(x AS tipo) AS nome: o tipo do CAST vale mesmo quando o nome repete o da coluna de origem
         TN = {"int": "int", "integer": "int", "long": "bigint", "bigint": "bigint", "smallint": "smallint", "tinyint": "tinyint", "double": "double",
               "float": "float", "real": "float", "string": "string", "varchar": "string", "timestamp": "timestamp", "timestamp_ntz": "timestamp_ntz",
@@ -1176,6 +1334,74 @@ class SqlEngine:
                     f.hidden = True
                     f.dtype = META_T_SQL
         return df
+
+    COMPLEX_FNS = {"named_struct", "struct", "array", "map", "collect_list", "collect_set", "array_agg", "from_json", "split", "transform",
+                   "filter", "array_distinct", "sort_array", "array_sort", "arrays_zip", "array_union", "slice", "flatten", "map_keys",
+                   "map_values", "array_remove", "array_compact", "sequence", "array_intersect", "array_except", "map_from_arrays", "str_to_map"}
+
+    def _infer_complex(self, df, toks):
+        """tipos array/struct/map para colunas criadas por funções complexas no SELECT."""
+        S = [t for t in toks if t.k not in ("ws", "comment")]
+        names, maps = set(), set()
+        for k, t in enumerate(S):
+            if t.k == "id" and t.v.lower() in self.COMPLEX_FNS and k + 1 < len(S) and S[k + 1].v == "(" and (k == 0 or S[k - 1].v in (",", "(") or S[k - 1].u in ("SELECT", "DISTINCT")):
+                try:
+                    e = Rewriter.match_paren(None, S, k + 1)
+                except ParseException:
+                    continue
+                a = e + 1
+                if a < len(S) and S[a].u == "AS":
+                    a += 1
+                if a < len(S) and S[a].k in ("id", "qid") and S[a].u not in KEYWORDS:
+                    names.add(ident_value(S[a]).lower())
+                    if t.v.lower() in ("map", "map_from_arrays", "str_to_map"):
+                        maps.add(ident_value(S[a]).lower())
+        # itens do SELECT final que são condições -> boolean
+        S = [t for k, t in enumerate(S) if not (t.u in ("DISTINCT", "FROM") and k >= 1 and ((t.u == "DISTINCT" and S[k - 1].u in ("IS", "NOT") and k + 1 < len(S) and S[k + 1].u == "FROM") or (t.u == "FROM" and S[k - 1].u == "DISTINCT" and k >= 2 and S[k - 2].u in ("IS", "NOT"))))]
+        d0, sel = 0, None
+        for k, t in enumerate(S):
+            if t.v == "(":
+                d0 += 1
+            elif t.v == ")":
+                d0 -= 1
+            elif d0 == 0 and t.u == "SELECT":
+                sel = k
+        if sel is not None:
+            fr = _scan0(S, sel + 1, {"FROM", "WHERE", "GROUP", "ORDER", "LIMIT", "HAVING"})
+            for it in split_commas(S[sel + 1:fr]):
+                if not it or it[0].u == "DISTINCT":
+                    it = it[1:]
+                expr, alias = _item_alias(it)
+                if not alias or any(x.u in ("CASE", "IF", "IFF") for x in expr if x.k == "id"):
+                    continue
+                d1, cond = 0, False
+                for x in expr:
+                    if x.v == "(":
+                        d1 += 1
+                    elif x.v == ")":
+                        d1 -= 1
+                    elif d1 == 0 and ((x.k == "op" and x.v in ("=", "==", "<", ">", "<=", ">=", "!=", "<>", "<=>")) or (x.k == "id" and x.u in ("IS", "AND", "OR", "NOT", "IN", "LIKE", "ILIKE", "RLIKE", "BETWEEN", "EXISTS", "REGEXP"))):
+                        cond = True
+                if expr and expr[0].k == "id" and expr[0].v.lower() in ("exists", "forall", "array_contains", "regexp_like", "rlike", "startswith", "endswith", "contains", "isnull", "isnotnull", "isnan", "is_member", "is_account_group_member") and len(expr) > 1 and expr[1].v == "(":
+                    cond = True
+                if cond:
+                    for f in df._fields:
+                        if f.name.lower() == alias.lower() and f.dtype in (None, "bigint", "int"):
+                            f.dtype = "boolean"
+        for f in df._fields:
+            if f.name.lower() in names and (f.dtype in (None, "string")):
+                try:
+                    r = self.q(f"SELECT {qi(f.iname)} FROM ({df._sql}) WHERE {qi(f.iname)} IS NOT NULL LIMIT 1")[1]
+                    if r:
+                        v0 = json.loads(r[0][0]) if isinstance(r[0][0], str) else r[0][0]
+                        t = _json_type(v0)
+                        if f.name.lower() in maps and isinstance(v0, dict):
+                            vals = list(v0.values())
+                            t = f"map<string,{_json_type(vals[0]) if vals else 'string'}>"
+                        if t and t.startswith(("array", "struct", "map<")):
+                            f.dtype = t
+                except Exception:
+                    pass
 
     # ---------- USE / SET
     def st_use(self, s):
@@ -1453,7 +1679,26 @@ class SqlEngine:
 
     def parse_col_defs(self, toks):
         cols, cons = [], {}
-        for part in split_commas(toks):
+        parts, cur, d, ang, prev = [], [], 0, 0, None
+        for t in toks:
+            if t.v in ("(", "["):
+                d += 1
+            elif t.v in (")", "]"):
+                d -= 1
+            elif t.v == "<" and (ang or (prev is not None and prev.u in ("STRUCT", "ARRAY", "MAP"))):
+                ang += 1
+            elif t.v in (">", ">>") and ang:
+                ang = max(0, ang - len(t.v))
+            if t.v == "," and d == 0 and ang == 0:
+                parts.append(cur)
+                cur = []
+            else:
+                cur.append(t)
+            if t.k != "ws":
+                prev = t
+        if cur:
+            parts.append(cur)
+        for part in parts:
             if not part:
                 continue
             ps = TS(part)
@@ -1475,11 +1720,11 @@ class SqlEngine:
                     break
                 if t.v in ("(", "<"):
                     depth += 1
-                if t.v in (")", ">"):
-                    depth -= 1
+                if t.v in (")", ">", ">>"):
+                    depth -= len(t.v) if t.v == ">>" else 1
                 tparts.append(t.v)
                 ps.next()
-            ctype = norm_type("".join(tparts))
+            ctype = norm_type(" ".join(tparts))
             nullable, comment, gen, ident, mask = True, None, None, None, None
             while not ps.done():
                 if ps.accept("NOT", "NULL"):
@@ -3027,3 +3272,447 @@ class SqlEngine:
         if not parts:
             return f"(SELECT {cols}, '' AS _change_type, 0 AS _commit_version, '' AS _commit_timestamp FROM {m.phys} WHERE 0)"
         return "(" + " UNION ALL ".join(parts) + ")"
+
+
+# ---------------------------------------------------------------- reescritas de blocos (QUALIFY, ROLLUP/CUBE, * EXCEPT, SEMI/ANTI)
+_WS = Tok("ws", " ")
+_BLOCK_STOP = {"UNION", "INTERSECT", "EXCEPT", "MINUS"}
+
+def _sp(S):
+    out = []
+    for n, t in enumerate(S):
+        out.append(t)
+        if n + 1 >= len(S):
+            break
+        nx = S[n + 1]
+        if t.v in (".", "(") or nx.v in (".", ")", ",") or (nx.v == "(" and t.k == "id" and t.u not in KEYWORDS and t.u != "EXISTS"):
+            continue
+        out.append(_WS)
+    return out
+
+def _T(sql):
+    return [t for t in tokenize(sql) if t.k != "ws"]
+
+def _close_idx(S, i):
+    d = 0
+    for j in range(i, len(S)):
+        if S[j].v == "(":
+            d += 1
+        elif S[j].v == ")":
+            d -= 1
+            if d == 0:
+                return j
+    raise ParseException("Parênteses não fechados.", "PARSE_SYNTAX_ERROR")
+
+def _select_start(S, k):
+    d = 0
+    for j in range(k - 1, -1, -1):
+        v = S[j].v
+        if v == ")":
+            d += 1
+        elif v == "(":
+            if d == 0:
+                return None
+            d -= 1
+        elif d == 0 and S[j].k == "id" and S[j].u == "SELECT":
+            return j
+    return None
+
+def _scan0(S, i, stop_words, stop_close=True):
+    """primeiro índice >= i, na profundidade 0, cujo token é uma das palavras (ou ')' que fecha / fim)."""
+    d = 0
+    for j in range(i, len(S)):
+        v = S[j].v
+        if v == "(":
+            d += 1
+        elif v == ")":
+            if d == 0 and stop_close:
+                return j
+            d -= 1
+        elif d == 0 and S[j].k == "id" and S[j].u in stop_words:
+            return j
+    return len(S)
+
+def _norm(toks):
+    return "".join((ident_value(t) if t.k in ("id", "qid") else t.v).lower() for t in toks)
+
+def _item_alias(it):
+    """(expr, alias) de um item da lista do SELECT."""
+    if len(it) >= 3 and it[-2].u == "AS" and it[-1].k in ("id", "qid"):
+        return it[:-2], ident_value(it[-1])
+    if len(it) >= 2 and it[-1].k in ("id", "qid") and it[-2].v not in (".",) and it[-2].k in ("id", "qid", "op", "num", "str") and not (it[-2].k == "op" and it[-2].v != ")") and it[-1].u not in KEYWORDS:
+        return it[:-1], ident_value(it[-1])
+    ids = [t for t in it if t.k in ("id", "qid")]
+    if ids and all(t.k in ("id", "qid") or t.v == "." for t in it):
+        return it, ident_value(it[-1])
+    return it, None
+
+def xf_semi_anti(S):
+    while True:
+        j = next((k for k, t in enumerate(S) if t.k == "id" and t.u == "JOIN" and k > 0 and S[k - 1].u in ("SEMI", "ANTI")), None)
+        if j is None:
+            return S
+        kind = S[j - 1].u
+        js = j - 2 if j >= 2 and S[j - 2].u == "LEFT" else j - 1
+        left = S[js - 1]
+        lname = ident_value(left) if left.k in ("id", "qid") else None
+        on = _scan0(S, j + 1, {"ON", "USING"})
+        right = S[j + 1:on]
+        rname = ident_value(right[-1]) if right and right[-1].k in ("id", "qid") else None
+        if on >= len(S) or S[on].u not in ("ON", "USING"):
+            raise ParseException(f"LEFT {kind} JOIN precisa de ON ou USING.", "PARSE_SYNTAX_ERROR")
+        stops = {"WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "QUALIFY", "WINDOW", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "SEMI", "ANTI"} | _BLOCK_STOP
+        if S[on].u == "USING":
+            e = _close_idx(S, on + 1)
+            cols = [ident_value(t) for t in S[on + 2:e] if t.k in ("id", "qid")]
+            cond = []
+            for n, c in enumerate(cols):
+                if n:
+                    cond.append(Tok("id", "AND"))
+                cond += [Tok("qid", f"`{lname}`"), Tok("op", "."), Tok("qid", f"`{c}`"), Tok("op", "="), Tok("qid", f"`{rname}`"), Tok("op", "."), Tok("qid", f"`{c}`")]
+            cend = e + 1
+        else:
+            cend = _scan0(S, on + 1, stops)
+            cond = S[on + 1:cend]
+        ex = ([Tok("id", "NOT")] if kind == "ANTI" else []) + [Tok("id", "EXISTS"), Tok("op", "("), Tok("id", "SELECT"), Tok("num", "1"), Tok("id", "FROM")] + right + [Tok("id", "WHERE"), Tok("op", "(")] + cond + [Tok("op", ")"), Tok("op", ")")]
+        S = S[:js] + S[cend:]
+        w = _scan0(S, js, stops - {"JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "SEMI", "ANTI"})
+        if w < len(S) and S[w].u == "WHERE":
+            we = _scan0(S, w + 1, {"GROUP", "HAVING", "ORDER", "LIMIT", "QUALIFY", "WINDOW"} | _BLOCK_STOP)
+            S = S[:w + 1] + ex + [Tok("id", "AND"), Tok("op", "(")] + S[w + 1:we] + [Tok("op", ")")] + S[we:]
+        else:
+            S = S[:w] + [Tok("id", "WHERE")] + ex + S[w:]
+
+def xf_interval(S):
+    """x + INTERVAL n UNIT  ->  timestampadd(UNIT, n, x)"""
+    while True:
+        k = next((k for k, t in enumerate(S) if t.k == "id" and t.u == "INTERVAL" and k >= 2 and S[k - 1].v in ("+", "-")), None)
+        if k is None:
+            return S
+        sign = S[k - 1].v
+        n = k + 1
+        if n < len(S) and S[n].k == "str":
+            parts = str_value(S[n]).split()
+            num, unit, e = parts[0], (parts[1] if len(parts) > 1 else S[n + 1].v), (n + 1 if len(parts) > 1 else n + 2)
+        else:
+            num, unit, e = S[n].v, S[n + 1].v, n + 2
+        b = k - 2
+        if S[b].v == ")":
+            d = 0
+            for j in range(b, -1, -1):
+                if S[j].v == ")":
+                    d += 1
+                elif S[j].v == "(":
+                    d -= 1
+                    if d == 0:
+                        b = j
+                        break
+            if b > 0 and S[b - 1].k == "id" and S[b - 1].u not in KEYWORDS:
+                b -= 1
+        elif S[b].k == "str" and b > 0 and S[b - 1].u in ("DATE", "TIMESTAMP"):
+            b -= 1
+        else:
+            while b >= 2 and S[b - 1].v == ".":
+                b -= 2
+        val = num if sign == "+" else ("-" + num if not num.startswith("-") else num[1:])
+        S = S[:b] + _T(f"timestampadd({unit.upper()}, {val},") + S[b:k - 1] + [Tok("op", ")")] + S[e:]
+
+def xf_qualify(S):
+    while True:
+        q = next((k for k, t in enumerate(S) if t.k == "id" and t.u == "QUALIFY"), None)
+        if q is None:
+            return S
+        sel = _select_start(S, q)
+        if sel is None:
+            raise ParseException("QUALIFY fora de um SELECT.", "PARSE_SYNTAX_ERROR")
+        end = _scan0(S, q + 1, _BLOCK_STOP)
+        ce = _scan0(S, q + 1, {"ORDER", "LIMIT", "OFFSET", "WINDOW"} | _BLOCK_STOP)
+        cond = S[q + 1:ce]
+        fr = _scan0(S, sel + 1, {"FROM"})
+        if any(t.u == "OVER" for t in cond if t.k == "id") and fr < q:
+            new = _T("SELECT * FROM (") + S[sel:fr] + _T(", (") + cond + _T(") AS __qualify") + S[fr:q] + _T(") __qx WHERE __qualify")
+        else:
+            new = _T("SELECT * FROM (") + S[sel:q] + _T(") __qx WHERE") + cond
+        S = S[:sel] + new + S[ce:end] + S[end:]
+
+def _gsets(items):
+    """itens do GROUP BY -> (todas as expressões, lista de conjuntos)."""
+    fixed, combos = [], [[]]
+    for it in items:
+        u = it[0].u if it else ""
+        if u in ("ROLLUP", "CUBE") and len(it) > 1 and it[1].v == "(":
+            parts = split_commas(it[2:_close_idx(it, 1)])
+            if u == "ROLLUP":
+                sets = [parts[:n] for n in range(len(parts), -1, -1)]
+            else:
+                sets = []
+                for m in range(2 ** len(parts) - 1, -1, -1):
+                    sets.append([p for b, p in enumerate(parts) if m >> (len(parts) - 1 - b) & 1])
+                sets.sort(key=lambda s: -len(s))
+            combos = [c + s for c in combos for s in sets]
+        elif u == "GROUPING" and len(it) > 1 and it[1].u == "SETS":
+            inner = it[3:_close_idx(it, 2)]
+            sets = []
+            for g in split_commas(inner):
+                if g and g[0].v == "(":
+                    sets.append([p for p in split_commas(g[1:_close_idx(g, 0)]) if p])
+                else:
+                    sets.append([g])
+            combos = [c + s for c in combos for s in sets]
+        else:
+            fixed.append(it)
+    allx = list(fixed)
+    for c in combos:
+        for e in c:
+            if _norm(e) not in [_norm(x) for x in allx]:
+                allx.append(e)
+    return allx, [fixed + c for c in combos]
+
+def xf_grouping_sets(S):
+    while True:
+        k = next((k for k, t in enumerate(S) if t.k == "id" and t.u == "GROUP" and k + 2 < len(S) and S[k + 1].u == "BY"
+                  and (S[k + 2].u in ("ROLLUP", "CUBE", "GROUPING") or any(x.u in ("ROLLUP", "CUBE") or (x.u == "GROUPING" and S[n + 1].u == "SETS") for n, x in enumerate(S[k + 2:_scan0(S, k + 2, {"HAVING", "ORDER", "LIMIT", "QUALIFY", "WINDOW"} | _BLOCK_STOP)], k + 2) if x.k == "id"))), None)
+        if k is None:
+            return S
+        sel = _select_start(S, k)
+        ge = _scan0(S, k + 2, {"HAVING", "ORDER", "LIMIT", "QUALIFY", "WINDOW"} | _BLOCK_STOP)
+        he = _scan0(S, ge, {"ORDER", "LIMIT", "QUALIFY", "WINDOW"} | _BLOCK_STOP) if ge < len(S) and S[ge].u == "HAVING" else ge
+        end = _scan0(S, k, _BLOCK_STOP)
+        fr = _scan0(S, sel + 1, {"FROM"})
+        allx, sets = _gsets(split_commas(S[k + 2:ge]))
+        h0 = sel + 1 + (1 if S[sel + 1].u == "DISTINCT" else 0)
+        items = split_commas(S[h0:fr])
+        branches = []
+        for st in sets:
+            keys = {_norm(e) for e in st}
+            gx = [e for e in allx]
+            out_items = []
+            for it in items:
+                expr, alias = _item_alias(it)
+                n = _norm(expr)
+                if n in {_norm(e) for e in allx} and n not in keys:
+                    out_items.append(_T("NULL AS") + [Tok("qid", f"`{alias or detok(expr)}`")])
+                    continue
+                new, i = [], 0
+                while i < len(it):
+                    t = it[i]
+                    if t.k == "id" and t.u in ("GROUPING", "GROUPING_ID") and i + 1 < len(it) and it[i + 1].v == "(":
+                        e = _close_idx(it, i + 1)
+                        args = split_commas(it[i + 2:e])
+                        bits = 0
+                        for a in args:
+                            bits = bits * 2 + (0 if _norm(a) in keys else 1)
+                        new.append(Tok("num", str(bits)))
+                        i = e + 1
+                        continue
+                    new.append(t)
+                    i += 1
+                out_items.append(new)
+            b = [S[sel]] + S[sel + 1:h0]
+            for n, it in enumerate(out_items):
+                if n:
+                    b.append(Tok("op", ","))
+                b += it
+            b += S[fr:k]
+            if st:
+                b += _T("GROUP BY")
+                for n, e in enumerate(st):
+                    if n:
+                        b.append(Tok("op", ","))
+                    b += e
+            b += S[ge:he]
+            branches.append(b)
+        new = _T("SELECT * FROM (")
+        for n, b in enumerate(branches):
+            if n:
+                new += _T("UNION ALL")
+            new += _T("SELECT * FROM (") + b + _T(")")
+        new += _T(") __gs") + S[he:end]
+        S = S[:sel] + new + S[end:]
+
+def _cte_defs(S):
+    """[(ini, fim)] das definições do WITH do topo."""
+    if not S or S[0].u != "WITH":
+        return []
+    out, i = [], 1
+    if i < len(S) and S[i].u == "RECURSIVE":
+        i += 1
+    while i + 2 < len(S) and S[i + 1].u == "AS" and S[i + 2].v == "(":
+        e = _close_idx(S, i + 2)
+        out.append((i, e))
+        i = e + 1
+        if i < len(S) and S[i].v == ",":
+            i += 1
+        else:
+            break
+    return out
+
+def xf_star_except(S, cols_of):
+    while True:
+        k = next((k for k, t in enumerate(S) if t.v == "*" and t.k == "op" and k + 2 < len(S) and S[k + 1].u == "EXCEPT" and S[k + 2].v == "("
+                  and k > 0 and (S[k - 1].u in ("SELECT", "DISTINCT") or S[k - 1].v in (",", "."))), None)
+        if k is None:
+            return S
+        qual = []
+        star = k
+        if S[k - 1].v == ".":
+            qual = [S[k - 2], S[k - 1]]
+            star = k - 2
+        sel = _select_start(S, k)
+        fr = _scan0(S, k, {"FROM"})
+        end = _scan0(S, fr + 1, {"GROUP", "HAVING", "ORDER", "LIMIT", "QUALIFY", "WINDOW", "WHERE"} | _BLOCK_STOP)
+        e = _close_idx(S, k + 2)
+        drop = {ident_value(t).lower() for t in S[k + 3:e] if t.k in ("id", "qid")}
+        pre = [d for d in _cte_defs(S) if d[1] < sel]
+        prefix = []
+        if pre:
+            prefix = [Tok("id", "WITH")]
+            for n, (a, b) in enumerate(pre):
+                if n:
+                    prefix.append(Tok("op", ","))
+                prefix += S[a:b + 1]
+        cols = cols_of(prefix + [Tok("id", "SELECT")] + qual + [Tok("op", "*")] + S[fr:end])
+        keep = [c for c in cols if c.lower() not in drop and c != "_metadata"]
+        if not keep:
+            raise AnalysisException("SELECT * EXCEPT removeu todas as colunas.", "EXCEPT_RESOLVED_COLUMNS_EMPTY")
+        rep = []
+        for n, c in enumerate(keep):
+            if n:
+                rep.append(Tok("op", ","))
+            rep += qual + [Tok("qid", "`" + c.replace("`", "``") + "`")]
+        S = S[:star] + rep + S[e + 1:]
+
+
+def _json_type(v):
+    if isinstance(v, bool):
+        return "boolean"
+    if isinstance(v, int):
+        return "int" if -2**31 <= v < 2**31 else "bigint"
+    if isinstance(v, float):
+        return "double"
+    if isinstance(v, dict):
+        return "struct<" + ",".join(f"{k}:{_json_type(x)}" for k, x in v.items()) + ">"
+    if isinstance(v, list):
+        el = next((x for x in v if x is not None), None)
+        return "array<" + (_json_type(el) if el is not None else "string") + ">"
+    if v is None:
+        return "string"
+    s = str(v)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return "date"
+    return "string"
+
+
+def sql_plan_nodes(sess, toks):
+    """plano aproximado (estilo Spark) para um SELECT simples: scans, filtros, joins, agregação, janela, ordenação e limite."""
+    S = [t for t in toks if t.k not in ("ws", "comment")]
+    if not S:
+        return None
+    if S[0].u == "WITH":
+        defs = _cte_defs(S)
+        if defs:
+            S = S[defs[-1][1] + 1:]
+    if not S or S[0].u != "SELECT":
+        return None
+    hint_bc = set()
+    for t in toks:
+        if t.k == "comment":
+            for m in re.finditer(r"(?i)(?:BROADCAST|MAPJOIN|BROADCASTJOIN)\s*\(([^)]*)\)", t.v):
+                hint_bc |= {x.strip().lower() for x in m.group(1).split(",")}
+    fr = _scan0(S, 1, {"FROM"})
+    sel_txt = detok(_sp(S[1:fr])).strip()
+    if fr >= len(S):
+        return [("LocalTableScan", "<1 linha>"), ("Project", sel_txt[:120])]
+    stops = {"WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "QUALIFY", "WINDOW"} | _BLOCK_STOP
+    fe = _scan0(S, fr + 1, stops)
+    src = S[fr + 1:fe]
+    # separa as fontes: primeira tabela e cada JOIN
+    parts, cur, kinds, d = [], [], ["FROM"], 0
+    k = 0
+    while k < len(src):
+        t = src[k]
+        if t.v == "(":
+            d += 1
+        elif t.v == ")":
+            d -= 1
+        if d == 0 and t.k == "id" and t.u in ("JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "SEMI", "ANTI", "OUTER", "NATURAL"):
+            jw = []
+            while k < len(src) and src[k].u in ("JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "SEMI", "ANTI", "OUTER", "NATURAL"):
+                jw.append(src[k].u)
+                k += 1
+            parts.append(cur)
+            cur = []
+            kinds.append(" ".join(w for w in jw if w != "JOIN") or "INNER")
+            continue
+        cur.append(t)
+        k += 1
+    parts.append(cur)
+
+    def scan_of(p):
+        on = next((i for i, t in enumerate(p) if t.u in ("ON", "USING")), len(p))
+        ref = p[:on]
+        name = ".".join(ident_value(t) for t in ref if t.k in ("id", "qid") and t.u not in ("AS",))
+        alias = ident_value(ref[-1]).lower() if ref and ref[-1].k in ("id", "qid") else name.lower()
+        if ref and ref[0].v == "(":
+            name, alias = "subquery", alias
+        else:
+            names = [ident_value(t) for t in ref if t.k in ("id", "qid")]
+            dots = [t for t in ref if t.v == "."]
+            name = ".".join(names[:len(dots) + 1]) if names else "?"
+        cond = detok(_sp(p[on + 1:])).strip() if on < len(p) else ""
+        return name, alias, cond
+
+    where = ""
+    w = next((i for i in range(fe, len(S)) if S[i].u == "WHERE"), None)
+    if w is not None and w == fe:
+        we = _scan0(S, w + 1, {"GROUP", "HAVING", "ORDER", "LIMIT", "QUALIFY", "WINDOW"} | _BLOCK_STOP)
+        where = detok(_sp(S[w + 1:we])).strip()
+    def rows_of(name):
+        try:
+            m = sess.find_table([x for x in name.split(".")], must=False)
+            if m is not None and getattr(m, "phys", None):
+                return sess._count(m.phys)
+        except Exception:
+            pass
+        return None
+    thr = int(sess.conf.get("spark.sql.autoBroadcastJoinThreshold") or 0)
+    name0, alias0, _ = scan_of(parts[0])
+    pushed = ""
+    if where:
+        pushed = f" PushedFilters: [{where[:90]}]"
+    nodes = [("Scan", f"parquet {name0}{pushed}")]
+    if where:
+        nodes.append(("Filter", f"({where[:110]})"))
+    for p, kind in zip(parts[1:], kinds[1:]):
+        nm, al, cond = scan_of(p)
+        n = rows_of(nm)
+        bc = al in hint_bc or nm.lower().split(".")[-1] in hint_bc or (thr > 0 and (n is None or n <= 1000))
+        jt = {"INNER": "Inner", "LEFT": "LeftOuter", "LEFT OUTER": "LeftOuter", "RIGHT": "RightOuter", "RIGHT OUTER": "RightOuter", "FULL": "FullOuter",
+              "FULL OUTER": "FullOuter", "CROSS": "Cross", "LEFT SEMI": "LeftSemi", "SEMI": "LeftSemi", "LEFT ANTI": "LeftAnti", "ANTI": "LeftAnti"}.get(kind, kind.title())
+        nodes.append(("Join", f"{jt}, {cond[:90]}", {"hint": "broadcast" if bc else None, "right": [("Scan", f"parquet {nm}")], "smj": not bc}))
+    g = next((i for i in range(fe, len(S)) if S[i].u == "GROUP" and i + 1 < len(S) and S[i + 1].u == "BY"), None)
+    aggs = re.findall(r"(?i)\b(count|sum|avg|min|max|count_if|collect_list|collect_set|approx_count_distinct|percentile_approx|median|stddev|max_by|min_by|any_value|array_agg|string_agg)\s*\(", sel_txt)
+    over = any(t.u == "OVER" for t in S[1:fr])
+    if g is not None or (aggs and not over):
+        ge = _scan0(S, g + 2, {"HAVING", "ORDER", "LIMIT", "QUALIFY", "WINDOW"} | _BLOCK_STOP) if g is not None else None
+        keys = detok(_sp(S[g + 2:ge])).strip() if g is not None else ""
+        fn = ", ".join(dict.fromkeys(a.lower() + "(...)" for a in aggs)) or "-"
+        nodes.append(("Aggregate", f"keys=[{keys[:80]}], functions=[{fn}]"))
+    if over:
+        m = re.search(r"(?i)OVER\s*\(\s*PARTITION\s+BY\s+(.+?)(?:ORDER\s+BY|ROWS|RANGE|\))", sel_txt)
+        nodes.append(("Window", f"[... OVER (PARTITION BY {m.group(1).strip() if m else '<nada: 1 partição só!>'})]"))
+    o = next((i for i in range(fe, len(S)) if S[i].u == "ORDER" and i + 1 < len(S) and S[i + 1].u == "BY"), None)
+    lim = next((S[i + 1].v for i in range(fe, len(S)) if S[i].u == "LIMIT" and i + 1 < len(S)), None)
+    if o is not None:
+        oe = _scan0(S, o + 2, {"LIMIT", "OFFSET"} | _BLOCK_STOP)
+        ob = detok(_sp(S[o + 2:oe])).strip()
+        if lim:
+            nodes.append(("TakeOrderedAndProject", f"(limit={lim}, orderBy=[{ob[:80]}])"))
+            lim = None
+        else:
+            nodes.append(("Sort", ob[:80]))
+    if lim:
+        nodes.append(("GlobalLimit", lim))
+    if nodes[-1][0] != "TakeOrderedAndProject":
+        nodes.append(("Project", sel_txt[:110]))
+    return nodes
