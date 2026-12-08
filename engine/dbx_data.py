@@ -118,7 +118,7 @@ def gen_files():
     for d in ("/Workspace/Users/igor@estudo.dev", "/tmp", "/cloud/s3/empresa-datalake/externo"):
         os.makedirs(d, exist_ok=True)
 
-def build_catalog(spark):
+def build_catalog(spark, only_padaria=False):
     sql = spark.sql
     sql("CREATE CATALOG IF NOT EXISTS main COMMENT 'Catálogo principal do workspace'")
     sql("CREATE CATALOG IF NOT EXISTS samples COMMENT 'Dados de exemplo (somente leitura)'")
@@ -139,6 +139,8 @@ def build_catalog(spark):
     spark.createDataFrame(tx, "id_transacao BIGINT, id_cliente INT, id_franquia INT, data_hora TIMESTAMP, produto STRING, quantidade INT, preco_unitario DOUBLE, valor_total DOUBLE, forma_pagamento STRING").write.saveAsTable("samples.padaria.vendas")
     rv = [(i, rnd.randint(1, 20), ["Ótimo pão, chegou quentinho!", "Demorou muito o atendimento.", "Croissant perfeito.", "Preço alto mas vale.", "Voltarei sempre!"][i % 5], datetime.date(2025, 2, 1 + i % 27)) for i in range(1, 41)]
     spark.createDataFrame(rv, "id_avaliacao INT, id_franquia INT, texto STRING, data_avaliacao DATE").write.saveAsTable("samples.padaria.avaliacoes")
+    if only_padaria:
+        return
     trips = []
     for i in range(500):
         pu = datetime.datetime(2016, 2, 1) + datetime.timedelta(minutes=rnd.randint(0, 60 * 24 * 28))
@@ -278,4 +280,28 @@ def load_state(txt):
     dbx_nb.STATE["widgets"] = d.get("widgets", {})
     dbx_nb.STATE["pipelines"] = d.get("pipelines", {})
     s.jobs[:] = d.get("jobs_ui", [])
+    _migrar_padaria(s)
     return s
+
+def _migrar_padaria(s):
+    # ambientes salvos antes da tradução têm samples.bakehouse e não têm samples.padaria
+    try:
+        s.table("samples.padaria.vendas").columns
+        return
+    except Exception:
+        pass
+    try:
+        s.sql("DROP SCHEMA IF EXISTS samples.bakehouse CASCADE")
+    except Exception:
+        pass
+    u = s.user
+    s.set_user("igor@estudo.dev")
+    try:
+        for t in ("vendas", "franquias", "clientes", "avaliacoes"):
+            try:
+                s.sql(f"DROP TABLE IF EXISTS samples.padaria.{t}")
+            except Exception:
+                pass
+        build_catalog(s, only_padaria=True)
+    finally:
+        s.set_user(u)
