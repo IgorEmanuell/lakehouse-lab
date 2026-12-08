@@ -52,9 +52,29 @@ A.confirm = (title, msg, cb, label = 'Confirmar') => A.sheet(`<h3>${esc(title)}<
 /* ---------- estado salvo ---------- */
 const KEY = 'lakehouse-lab.ui.v1';
 A.S = null;
-A.load = () => { try { A.S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { A.S = null; } };
+/* O progresso fica em dois lugares: localStorage (rápido) e IndexedDB (sem o limite de ~5 MB e mais
+   resistente à limpeza automática do navegador). Ao abrir, vale a cópia salva mais recentemente. */
+const UIDB = () => new Promise((res, rej) => { try { const r = indexedDB.open('lakehouse-lab-ui', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } });
+const idbGet = async k => { try { const d = await UIDB(); return await new Promise(res => { const t = d.transaction('kv').objectStore('kv').get(k); t.onsuccess = () => res(t.result || null); t.onerror = () => res(null); }); } catch (e) { return null; } };
+const idbSet = async (k, v) => { try { const d = await UIDB(); await new Promise(res => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = res; }); } catch (e) {} };
+A.load = async () => {
+  let ls = null; try { ls = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { ls = null; }
+  let db = null; try { const raw = await idbGet(KEY); db = raw ? JSON.parse(raw) : null; } catch (e) { db = null; }
+  A.S = (db && (!ls || (db.savedAt || 0) >= (ls.savedAt || 0))) ? db : ls;
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
+};
 let saveT;
-A.save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(A.S)); } catch (e) { /* cota cheia */ try { for (const nb of Object.values(A.S.notebooks)) for (const c of nb.cells) delete c.out; localStorage.setItem(KEY, JSON.stringify(A.S)); } catch (_) {} } }, 300); };
+const slim = S => { const c = JSON.parse(JSON.stringify(S)); for (const nb of Object.values(c.notebooks || {})) for (const cell of nb.cells || []) delete cell.out; return c; };
+A.saveNow = () => {
+  clearTimeout(saveT); if (!A.S) return;
+  A.S.savedAt = Date.now();
+  let txt; try { txt = JSON.stringify(A.S); } catch (e) { return; }
+  idbSet(KEY, txt);
+  try { localStorage.setItem(KEY, txt); } catch (e) { try { localStorage.setItem(KEY, JSON.stringify(slim(A.S))); } catch (_) {} }
+};
+A.save = () => { clearTimeout(saveT); saveT = setTimeout(A.saveNow, 300); };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') A.saveNow(); });
+window.addEventListener('pagehide', () => A.saveNow());
 
 /* ---------- motor ---------- */
 let W = null, seq = 0; const pend = new Map();

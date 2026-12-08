@@ -58,9 +58,9 @@
 <script>
 (async () => {
   'use strict';
-  A.load();
+  await A.load();
   const def = A.defaultState();
-  if (!A.S || A.S.v !== def.v) A.S = def;
+  if (!A.S || typeof A.S !== 'object' || !A.S.progress) A.S = def;
   else { for (const k of Object.keys(def)) if (A.S[k] === undefined) A.S[k] = def[k]; for (const k of Object.keys(def.progress)) if (A.S.progress[k] === undefined) A.S.progress[k] = def.progress[k]; }
   A.applyTheme(); A.save();
   document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => A.go(b.dataset.v));

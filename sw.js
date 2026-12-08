@@ -1,5 +1,5 @@
 /* Service worker: guarda o app e o Python (Pyodide) no aparelho para funcionar offline depois do primeiro acesso. */
-const VERSION = 'v6';
+const VERSION = 'v7';
 const APP = 'app-' + VERSION, CDN = 'cdn-' + VERSION;
 const SHELL = ['./', 'index.html', 'app.css', 'worker.js', 'manifest.webmanifest', 'icons/apple-touch-icon.png', 'icons/icon-192.png',
   'js/core.js', 'js/notebook.js', 'js/learn.js', 'js/practice.js', 'js/games.js', 'js/courses.js', 'js/workspace.js', 'js/trail.js',
