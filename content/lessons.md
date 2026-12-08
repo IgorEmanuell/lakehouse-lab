@@ -250,6 +250,624 @@ Quando uma ação roda, o Spark cria um **job**. O job é dividido em **stages**
 
 > **Pegadinha de prova:** saiba classificar operações em transformação ou ação, e saiba que `groupBy`, `join` e `orderBy` causam shuffle. "Por que meu código não deu erro, mas só falhou no `count()`?" Porque a transformação só roda na ação.
 
+# @lesson id=d1-cmd1 domain=1 title="PySpark comando a comando 1: ler, olhar e escolher colunas"
+
+Esta é a primeira de três lições que apresentam os comandos do PySpark **um de cada vez**. Para cada comando você vai ver:
+
+- **Para que serve**: o problema que ele resolve.
+- **Como funciona**: o que o Spark faz por dentro.
+- **Em SQL**: o equivalente, quando existe, para você ligar ao que já conhece.
+- **Exemplo isolado**: só aquele comando, para rodar e observar.
+
+No fim de cada lição, os comandos são **combinados** num código maior, do jeito que aparecem no trabalho. Todos os exemplos usam a tabela de vendas da padaria (`samples.bakehouse.sales_transactions`): cada linha é uma venda.
+
+Antes de começar, duas ideias do módulo anterior que explicam quase tudo:
+
+1. Um **DataFrame** é uma tabela distribuída: linhas, colunas e schema, espalhados em partições.
+2. Comandos são **transformações** (só descrevem um novo DataFrame, sem processar nada) ou **ações** (disparam o processamento e devolvem um resultado). Em cada comando abaixo, você verá qual é o caso.
+
+## spark: a porta de entrada
+
+### `spark`
+
+**Para que serve:** é a **SparkSession**, o objeto que dá acesso a tudo: ler tabelas e arquivos, rodar SQL, criar DataFrames e configurar a sessão.
+
+**Como funciona:** no Databricks ela já vem criada em todo notebook, com o nome `spark`. Fora do Databricks, você criaria com `SparkSession.builder.getOrCreate()`.
+
+```python
+print(spark.version)
+print(spark.catalog.currentCatalog())
+```
+
+## Ler dados
+
+### `spark.table("nome")`
+
+**Para que serve:** ler uma **tabela do catálogo** como DataFrame.
+
+**Como funciona:** consulta o Unity Catalog para descobrir onde a tabela está e qual o schema, e devolve um DataFrame que **ainda não leu nenhum dado** (é lazy). A leitura só acontece quando uma ação pedir.
+
+**Em SQL:** `SELECT * FROM nome`.
+
+```python
+vendas = spark.table("samples.bakehouse.sales_transactions")
+print(type(vendas))
+```
+
+Repare que nada foi mostrado: `vendas` é só a "receita" de uma tabela.
+
+### `spark.read`
+
+**Para que serve:** ler **arquivos** (CSV, JSON, Parquet…) que ainda não são tabela.
+
+**Como funciona:** devolve um *leitor* que você configura com `.format()`, `.option()` e `.schema()` e finaliza com `.load(caminho)`, ou usa um atalho como `.csv(caminho)` e `.json(caminho)`.
+
+**Em SQL:** `SELECT * FROM read_files('caminho')`.
+
+```python
+clientes = spark.read.csv("/Volumes/main/default/raw/clientes", header=True, inferSchema=True)
+print(clientes.columns)
+```
+
+### `spark.sql("consulta")`
+
+**Para que serve:** rodar SQL e receber o resultado como DataFrame, para continuar em Python.
+
+**Como funciona:** o SQL vira o mesmo plano que o PySpark geraria. Não há diferença de desempenho.
+
+```python
+por_pagamento = spark.sql("SELECT paymentMethod, count(*) AS vendas FROM samples.bakehouse.sales_transactions GROUP BY paymentMethod")
+display(por_pagamento)
+```
+
+## Olhar os dados
+
+### `display(df)` e `df.show()`
+
+**Para que serve:** ver as linhas.
+
+**Como funciona:** são **ações**: disparam o processamento e trazem algumas linhas para o driver. `display` é do Databricks e mostra uma tabela interativa (até 1.000 linhas por padrão). `show(n)` é do Spark puro e imprime texto (20 linhas por padrão).
+
+```python
+vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas.show(3)
+```
+
+`show(3, truncate=False)` não corta textos longos.
+
+### `df.printSchema()`
+
+**Para que serve:** ver o **contrato** do DataFrame: nomes, tipos e se aceitam nulo.
+
+**Como funciona:** só lê metadados, não processa dados. É o primeiro comando a rodar depois de ler algo novo.
+
+**Em SQL:** `DESCRIBE nome`.
+
+```python
+spark.table("samples.bakehouse.sales_transactions").printSchema()
+```
+
+### `df.columns` e `df.dtypes`
+
+**Para que serve:** obter a lista de colunas (e tipos) **como lista Python**, para usar no código.
+
+**Como funciona:** são propriedades, sem parênteses. Não processam dados.
+
+```python
+vendas = spark.table("samples.bakehouse.sales_transactions")
+print(vendas.columns)
+print(vendas.dtypes[:3])
+```
+
+Uso prático: `[c for c in vendas.columns if c.endswith("ID")]` seleciona todas as colunas de identificador.
+
+### `df.count()`
+
+**Para que serve:** contar as linhas.
+
+**Como funciona:** é uma **ação**. Em tabelas Delta, o Spark muitas vezes responde só com as estatísticas do log, sem ler os arquivos.
+
+**Em SQL:** `SELECT count(*) FROM nome`.
+
+```python
+print(spark.table("samples.bakehouse.sales_transactions").count())
+```
+
+### `df.limit(n)`
+
+**Para que serve:** ficar só com as primeiras `n` linhas.
+
+**Como funciona:** é uma **transformação** (devolve outro DataFrame). Útil para testar um código pesado num pedaço pequeno.
+
+**Em SQL:** `LIMIT n`.
+
+```python
+display(spark.table("samples.bakehouse.sales_transactions").limit(2))
+```
+
+### `df.first()`, `df.take(n)` e `df.collect()`
+
+**Para que serve:** trazer linhas **para o Python**, como objetos `Row`, para usar valores no código.
+
+**Como funciona:** são ações que copiam os dados para a memória do **driver**. `first()` traz uma linha, `take(n)` traz `n`, `collect()` traz **tudo**. Por isso, `collect()` em tabela grande derruba o driver.
+
+```python
+vendas = spark.table("samples.bakehouse.sales_transactions")
+primeira = vendas.first()
+print(primeira)
+print("Produto da primeira venda:", primeira["product"])
+```
+
+### `df.describe()`
+
+**Para que serve:** estatísticas rápidas (contagem, média, desvio, mínimo, máximo) para explorar números.
+
+```python
+display(spark.table("samples.bakehouse.sales_transactions").select("quantity", "totalPrice").describe())
+```
+
+## Escolher colunas
+
+### `df.select(...)`
+
+**Para que serve:** escolher **quais colunas** ficam, em que ordem, e calcular colunas novas no caminho.
+
+**Como funciona:** transformação. Recebe nomes (`"product"`), colunas (`F.col("product")`) ou expressões (`F.col("quantity") * 2`). Escolher só o que precisa reduz os dados lidos: com Parquet/Delta, colunas não selecionadas nem saem do disco.
+
+**Em SQL:** a lista do `SELECT`.
+
+```python
+vendas = spark.table("samples.bakehouse.sales_transactions")
+display(vendas.select("product", "quantity", "totalPrice").limit(3))
+```
+
+### `F.col("nome")`
+
+**Para que serve:** referir-se a uma coluna **como objeto**, para fazer contas e comparações com ela.
+
+**Como funciona:** `F` é o módulo `pyspark.sql.functions`, importado por convenção como `from pyspark.sql import functions as F`. `F.col("quantity") * 2` não calcula nada na hora: descreve uma expressão que o Spark vai aplicar em cada linha.
+
+```python
+from pyspark.sql import functions as F
+
+vendas = spark.table("samples.bakehouse.sales_transactions")
+display(vendas.select("product", F.col("quantity") * 10).limit(3))
+```
+
+Repare no nome feio da coluna calculada: `(quantity * 10)`. Para isso existe o próximo comando.
+
+### `.alias("nome")`
+
+**Para que serve:** dar nome a uma coluna calculada.
+
+**Em SQL:** `AS nome`.
+
+```python
+from pyspark.sql import functions as F
+
+vendas = spark.table("samples.bakehouse.sales_transactions")
+display(vendas.select("product", (F.col("quantity") * 10).alias("dezenas")).limit(3))
+```
+
+### `F.lit(valor)`
+
+**Para que serve:** criar uma coluna com um **valor fixo**, igual em todas as linhas.
+
+**Como funciona:** "lit" vem de *literal*. Muitas funções exigem colunas como argumento; `lit` transforma um valor Python em coluna.
+
+```python
+from pyspark.sql import functions as F
+
+display(spark.table("samples.bakehouse.sales_transactions").select("product", F.lit("BRL").alias("moeda")).limit(2))
+```
+
+### `df.drop(...)` e `df.withColumnRenamed(antigo, novo)`
+
+**Para que serve:** remover colunas e renomear colunas.
+
+**Como funciona:** transformações. `drop` de uma coluna que não existe **não dá erro** (é ignorado), o que pode esconder um nome digitado errado.
+
+```python
+vendas = spark.table("samples.bakehouse.sales_transactions")
+enxuto = vendas.drop("customerID", "franchiseID").withColumnRenamed("paymentMethod", "pagamento")
+print(enxuto.columns)
+```
+
+## Juntando as peças
+
+Agora um código como os do trabalho, usando só os comandos desta lição. Leia os comentários e tente prever o resultado antes de rodar:
+
+```python
+from pyspark.sql import functions as F
+
+# 1. lê a tabela (transformação: nada processado ainda)
+vendas = spark.table("samples.bakehouse.sales_transactions")
+
+# 2. confere o contrato antes de mexer
+vendas.printSchema()
+
+# 3. escolhe, calcula e dá nomes de negócio
+relatorio = vendas.select(
+    F.col("transactionID").alias("id_venda"),
+    F.col("product").alias("produto"),
+    "quantity",
+    (F.col("quantity") * F.col("unitPrice")).alias("valor_calculado"),
+    F.lit("BRL").alias("moeda"),
+).withColumnRenamed("quantity", "quantidade")
+
+# 4. ações: só aqui o Spark trabalha
+print("Linhas:", relatorio.count())
+display(relatorio.limit(5))
+```
+
+O padrão **ler → conferir schema → escolher e nomear → ação** aparece no começo de quase todo notebook. Na próxima lição, você aprende a filtrar linhas, ordenar e criar colunas com regras.
+
+> **Pegadinha de prova:** `printSchema`, `columns`, `select`, `limit`, `drop` e `withColumnRenamed` não processam dados. `show`, `display`, `count`, `first`, `take` e `collect` são ações. `collect()` traz tudo para o driver.
+
+# @lesson id=d1-cmd2 domain=1 title="PySpark comando a comando 2: filtrar, ordenar e criar colunas"
+
+Na lição anterior você leu dados e escolheu colunas. Agora vai escolher **linhas**, **ordenar** e **criar colunas** com regras. Mesmo formato: um comando de cada vez, depois tudo junto.
+
+```python
+from pyspark.sql import functions as F
+vendas = spark.table("samples.bakehouse.sales_transactions")
+```
+
+Rode a célula acima primeiro: os exemplos abaixo usam `F` e `vendas`.
+
+## Filtrar linhas
+
+### `df.filter(condição)` e `df.where(condição)`
+
+**Para que serve:** manter só as linhas que satisfazem uma condição.
+
+**Como funciona:** transformação. `filter` e `where` são **o mesmo comando** com dois nomes. A condição pode ser uma expressão de coluna (`F.col("quantity") > 3`) ou um texto SQL (`"quantity > 3"`). O Spark **empurra o filtro para a leitura** (*predicate pushdown*): com Delta e Parquet, arquivos que não podem conter linhas válidas nem são lidos.
+
+**Em SQL:** `WHERE`.
+
+```python
+grandes = vendas.filter(F.col("quantity") > 3)
+print(grandes.count(), "vendas com mais de 3 unidades")
+```
+
+O mesmo em texto SQL, que às vezes é mais legível:
+
+```python
+print(vendas.where("quantity > 3").count())
+```
+
+### Comparações: `==`, `!=`, `>`, `>=`, `<`, `<=`
+
+**Como funciona:** em Python, igualdade é `==` (dois sinais). Um só (`=`) é atribuição e dá erro de sintaxe.
+
+```python
+print(vendas.filter(F.col("paymentMethod") == "pix").count(), "vendas no pix")
+```
+
+### Combinar condições: `&` (e), `|` (ou), `~` (não)
+
+**Para que serve:** filtros com mais de uma regra.
+
+**Como funciona:** no PySpark **não** se usa `and`, `or` e `not` do Python, e sim `&`, `|` e `~`. Cada condição precisa estar **entre parênteses**, porque `&` tem precedência maior que `>` em Python. Esquecer os parênteses é o erro mais comum de quem começa.
+
+**Em SQL:** `AND`, `OR`, `NOT`.
+
+```python
+pix_grande = vendas.filter((F.col("paymentMethod") == "pix") & (F.col("quantity") >= 4))
+print(pix_grande.count())
+
+nao_pix = vendas.filter(~(F.col("paymentMethod") == "pix"))
+print(nao_pix.count())
+```
+
+### `.isin(...)`, `.between(a, b)`, `.contains(...)`, `.startswith(...)`
+
+**Para que serve:** atalhos para condições comuns.
+
+- `isin("a", "b")`: o valor está na lista? (SQL: `IN`)
+- `between(2, 3)`: entre 2 e 3, **inclusive** nas duas pontas. (SQL: `BETWEEN`)
+- `contains("Bolo")`, `startswith("Café")`: busca em texto. (SQL: `LIKE '%Bolo%'`, `LIKE 'Café%'`)
+
+```python
+display(vendas
+    .filter(F.col("product").startswith("Café") & F.col("quantity").between(2, 3))
+    .select("product", "quantity", "paymentMethod")
+    .limit(3))
+```
+
+### `.isNull()` e `.isNotNull()`
+
+**Para que serve:** testar nulos.
+
+**Como funciona:** `F.col("x") == None` **não funciona**, porque comparar com nulo dá nulo, e o filtro descarta. Use sempre `isNull()` ou `isNotNull()`.
+
+**Em SQL:** `IS NULL`, `IS NOT NULL`.
+
+```python
+df = spark.createDataFrame([(1, 10.0), (2, None)], "id INT, valor DOUBLE")
+display(df.filter(F.col("valor").isNull()))
+```
+
+## Remover repetidos
+
+### `df.distinct()` e `df.dropDuplicates([...])`
+
+**Para que serve:** eliminar linhas repetidas.
+
+**Como funciona:** `distinct()` compara **todas** as colunas. `dropDuplicates(["col"])` considera só as colunas indicadas e mantém **uma** linha por combinação (qual delas não é garantido). Os dois causam **shuffle**, porque linhas iguais precisam se encontrar na mesma partição.
+
+**Em SQL:** `SELECT DISTINCT`.
+
+```python
+display(vendas.select("paymentMethod").distinct())
+print(vendas.dropDuplicates(["customerID"]).count(), "clientes diferentes compraram")
+```
+
+## Ordenar
+
+### `df.orderBy(...)` (ou `df.sort(...)`)
+
+**Para que serve:** ordenar as linhas.
+
+**Como funciona:** transformação **cara**: para ordenar globalmente, o Spark redistribui os dados por faixas de valores (shuffle). Por padrão a ordem é crescente; use `F.desc("col")` ou `F.col("col").desc()` para decrescente. Você pode passar várias colunas para desempate.
+
+**Em SQL:** `ORDER BY`.
+
+```python
+display(vendas
+    .orderBy(F.desc("totalPrice"), "transactionID")
+    .select("transactionID", "product", "totalPrice")
+    .limit(5))
+```
+
+Ordenar só faz sentido no **fim** (para mostrar ou gravar um ranking). Ordenar no meio do pipeline gasta um shuffle à toa.
+
+## Criar e alterar colunas
+
+### `df.withColumn(nome, expressão)`
+
+**Para que serve:** criar uma coluna nova ou **substituir** uma existente (se o nome já existir).
+
+**Como funciona:** transformação que devolve um novo DataFrame com todas as colunas anteriores mais a nova. O DataFrame original não muda (DataFrames são **imutáveis**).
+
+**Em SQL:** `SELECT *, expressão AS nome`.
+
+```python
+com_bruto = vendas.withColumn("bruto", F.col("quantity") * F.col("unitPrice"))
+display(com_bruto.select("quantity", "unitPrice", "bruto").limit(3))
+```
+
+### `.cast("tipo")`
+
+**Para que serve:** converter o tipo de uma coluna.
+
+**Como funciona:** se a conversão for impossível (texto "abc" para número), o resultado é nulo (com o modo ANSI desligado) ou erro (com ANSI ligado, o padrão em versões novas do Databricks).
+
+**Em SQL:** `CAST(col AS tipo)`.
+
+```python
+com_data = vendas.withColumn("data", F.col("dateTime").cast("date"))
+display(com_data.select("dateTime", "data").limit(3))
+```
+
+### `F.when(...).when(...).otherwise(...)`
+
+**Para que serve:** criar uma coluna com **regras**: "se isto, então aquilo".
+
+**Como funciona:** as condições são testadas **em ordem**, e a primeira verdadeira vence. Sem `otherwise`, as linhas que não caírem em nenhuma regra ficam com nulo.
+
+**Em SQL:** `CASE WHEN ... THEN ... ELSE ... END`.
+
+```python
+com_faixa = vendas.withColumn("faixa",
+    F.when(F.col("totalPrice") >= 100, "alta")
+     .when(F.col("totalPrice") >= 40, "média")
+     .otherwise("baixa"))
+display(com_faixa.select("totalPrice", "faixa").limit(5))
+```
+
+### `F.coalesce(a, b, ...)` e `df.fillna(...)`
+
+**Para que serve:** substituir nulos. `coalesce` devolve o primeiro valor não nulo da lista; `fillna` preenche nulos de várias colunas de uma vez.
+
+```python
+df = spark.createDataFrame([(1, None, "SP"), (2, 5.0, None)], "id INT, valor DOUBLE, uf STRING")
+display(df.withColumn("valor_ok", F.coalesce("valor", F.lit(0.0))))
+display(df.fillna({"uf": "N/D"}))
+```
+
+## Juntando as peças
+
+Um pedido real: "liste as 5 maiores vendas pagas no cartão ou no pix, com mais de uma unidade, mostrando a faixa de valor e a data". Cada linha do código usa um comando desta lição:
+
+```python
+from pyspark.sql import functions as F
+
+vendas = spark.table("samples.bakehouse.sales_transactions")
+
+top = (vendas
+    .filter(F.col("paymentMethod").isin("cartao", "pix"))          # só cartão e pix
+    .filter(F.col("quantity") > 1)                                  # mais de uma unidade
+    .withColumn("data", F.col("dateTime").cast("date"))            # timestamp → data
+    .withColumn("faixa",                                            # regra de negócio
+        F.when(F.col("totalPrice") >= 100, "alta")
+         .when(F.col("totalPrice") >= 40, "média")
+         .otherwise("baixa"))
+    .select("transactionID", "data", "product", "quantity", "totalPrice", "faixa")
+    .orderBy(F.desc("totalPrice"), "transactionID")                # ordenar só no fim
+    .limit(5))
+
+display(top)
+```
+
+Repare na ordem: **filtrar cedo** (menos dados nos passos seguintes), **criar colunas**, **selecionar** o que será mostrado e **ordenar no fim**. O Catalyst otimizaria mesmo que a ordem fosse outra, mas escrever assim deixa a intenção clara para quem lê.
+
+> **Pegadinha de prova:** `filter` = `where`. Condições combinadas usam `&`, `|`, `~`, com parênteses. Para nulos, `isNull()`, nunca `== None`. `orderBy` e `distinct` causam shuffle. `when` sem `otherwise` gera nulo.
+
+# @lesson id=d1-cmd3 domain=1 title="PySpark comando a comando 3: agrupar, juntar e gravar"
+
+Última parte da série: **agrupar** (resumir muitas linhas), **juntar** tabelas e **gravar** o resultado. Com estas três lições, você conhece os comandos que aparecem em praticamente todo pipeline.
+
+```python
+from pyspark.sql import functions as F
+vendas = spark.table("samples.bakehouse.sales_transactions")
+lojas = spark.table("samples.bakehouse.sales_franchises")
+```
+
+Rode a célula acima primeiro.
+
+## Agrupar
+
+### `df.groupBy(colunas)`
+
+**Para que serve:** separar as linhas em **grupos** que têm o mesmo valor nas colunas indicadas, para resumir cada grupo.
+
+**Como funciona:** sozinho, `groupBy` não devolve um DataFrame, e sim um objeto `GroupedData`, que **espera uma agregação** (`count`, `agg`…). Por dentro, o Spark faz em duas etapas:
+
+1. **Agregação parcial:** cada partição resume as próprias linhas ("nesta partição, Croissant aparece 12 vezes").
+2. **Shuffle e agregação final:** os resumos parciais de cada grupo são enviados para a mesma partição e somados.
+
+Por isso um `groupBy` custa um shuffle, mas move bem menos dados do que se mandasse cada linha.
+
+**Em SQL:** `GROUP BY`.
+
+```python
+display(vendas.groupBy("paymentMethod").count())
+```
+
+`count()` aqui é a forma curta para "quantas linhas em cada grupo".
+
+### `.agg(...)` com funções de agregação
+
+**Para que serve:** calcular **várias** métricas por grupo de uma vez.
+
+**Como funciona:** recebe expressões de agregação do módulo `F`. As mais usadas:
+
+| Função | Calcula | SQL |
+|---|---|---|
+| `F.count("*")` | linhas do grupo | `count(*)` |
+| `F.count("col")` | valores **não nulos** | `count(col)` |
+| `F.countDistinct("col")` | valores distintos | `count(DISTINCT col)` |
+| `F.sum`, `F.avg`, `F.min`, `F.max` | soma, média, mínimo, máximo | iguais |
+| `F.collect_set("col")` | lista de valores distintos do grupo | `collect_set` |
+
+```python
+por_produto = vendas.groupBy("product").agg(
+    F.count("*").alias("vendas"),
+    F.sum("quantity").alias("unidades"),
+    F.round(F.avg("totalPrice"), 2).alias("ticket_medio"),
+    F.countDistinct("customerID").alias("clientes"))
+display(por_produto.limit(5))
+```
+
+Sem `alias`, as colunas ficam com nomes como `sum(quantity)`, difíceis de usar depois.
+
+### Filtrar depois de agrupar (o `HAVING` do PySpark)
+
+**Como funciona:** não existe um comando `having`. Basta fazer um `filter` **depois** do `agg`, usando o nome que você deu à métrica.
+
+```python
+populares = por_produto.filter(F.col("vendas") > 30)
+display(populares.orderBy(F.desc("vendas")))
+```
+
+## Juntar tabelas
+
+### `df.join(outro, on, how)`
+
+**Para que serve:** combinar as colunas de duas tabelas, ligando linhas pela chave.
+
+**Como funciona:** três argumentos:
+
+- `outro`: o DataFrame da direita.
+- `on`: a chave. Como texto (`"franchiseID"`) quando o nome é igual dos dois lados, o que deixa **uma** coluna de chave no resultado; ou como expressão (`vendas.franchiseID == lojas.franchiseID`).
+- `how`: o tipo: `"inner"` (padrão), `"left"`, `"right"`, `"full"`, `"left_semi"`, `"left_anti"`.
+
+Por dentro, se uma tabela é pequena, o Spark a copia para todos os executors (**broadcast join**, sem shuffle da tabela grande). Senão, faz shuffle dos dois lados (**sort-merge join**).
+
+**Em SQL:** `JOIN ... ON` ou `JOIN ... USING`.
+
+```python
+com_loja = vendas.join(lojas, "franchiseID", "inner")
+display(com_loja.select("transactionID", "product", "name", "city").limit(3))
+```
+
+### `df.union(outro)` e `df.unionByName(outro)`
+
+**Para que serve:** **empilhar** linhas de dois DataFrames com as mesmas colunas (por exemplo, vendas de dois meses).
+
+**Como funciona:** `union` casa as colunas **pela posição**; `unionByName`, **pelo nome** (mais seguro). Nenhum dos dois remove repetidos: para isso, `.distinct()` depois.
+
+**Em SQL:** `UNION ALL` (e `UNION` remove repetidos).
+
+```python
+pix = vendas.filter("paymentMethod = 'pix'").select("transactionID", "paymentMethod")
+cartao = vendas.filter("paymentMethod = 'cartao'").select("transactionID", "paymentMethod")
+print(pix.unionByName(cartao).count(), "vendas no pix ou cartão")
+```
+
+## Gravar
+
+### `df.write.mode(...).saveAsTable("nome")`
+
+**Para que serve:** gravar o DataFrame como **tabela Delta** no catálogo, para que outras pessoas e jobs usem.
+
+**Como funciona:** é uma **ação**: dispara todo o processamento acumulado. O `mode` decide o que fazer se a tabela já existir:
+
+| mode | Comportamento |
+|---|---|
+| `"errorifexists"` (padrão) | Falha se a tabela existir |
+| `"overwrite"` | Substitui todo o conteúdo (gera nova versão Delta) |
+| `"append"` | Acrescenta linhas |
+| `"ignore"` | Não faz nada se existir |
+
+**Em SQL:** `CREATE OR REPLACE TABLE ... AS SELECT` (overwrite) ou `INSERT INTO` (append).
+
+```python
+resumo = vendas.groupBy("paymentMethod").count()
+resumo.write.mode("overwrite").saveAsTable("main.default.resumo_pagamento")
+display(spark.table("main.default.resumo_pagamento"))
+```
+
+Para gravar **arquivos** em vez de tabela: `df.write.format("parquet").save("/Volumes/...")`.
+
+## Juntando as peças: um pipeline completo
+
+Agora as três lições juntas. Pedido do negócio: "faturamento e ticket médio por estado, só das vendas com mais de uma unidade, gravado numa tabela gold e mostrando os estados que faturaram mais de 1.000".
+
+```python
+from pyspark.sql import functions as F
+
+# ler (lição 1)
+vendas = spark.table("samples.bakehouse.sales_transactions")
+lojas = spark.table("samples.bakehouse.sales_franchises")
+
+# filtrar e preparar (lição 2)
+vendas_validas = (vendas
+    .filter(F.col("quantity") > 1)
+    .select("franchiseID", "transactionID", "totalPrice"))
+
+# juntar e agrupar (lição 3)
+por_estado = (vendas_validas
+    .join(lojas.select("franchiseID", "state"), "franchiseID")
+    .groupBy("state")
+    .agg(F.count("*").alias("vendas"),
+         F.round(F.sum("totalPrice"), 2).alias("faturamento"),
+         F.round(F.avg("totalPrice"), 2).alias("ticket_medio")))
+
+# gravar (ação: só aqui tudo roda)
+por_estado.write.mode("overwrite").saveAsTable("main.default.gold_faturamento_uf")
+
+# consultar o resultado, filtrando depois de agregar
+display(spark.table("main.default.gold_faturamento_uf")
+        .filter(F.col("faturamento") > 1000)
+        .orderBy(F.desc("faturamento")))
+```
+
+Repare em dois hábitos de quem trabalha com isso: selecionar **só as colunas necessárias antes do join** (`lojas.select("franchiseID", "state")`) e dar **nomes de negócio** às métricas. A partir daqui, os módulos seguintes usam esses comandos o tempo todo, e você vai reconhecer cada um.
+
+> **Pegadinha de prova:** `groupBy` sozinho não é DataFrame: precisa de `count()` ou `agg()`. Não existe `having`: use `filter` depois do `agg`. `join` por nome de coluna evita coluna duplicada. `union` é por posição; `unionByName`, por nome. `write` é ação; o modo padrão falha se a tabela existir.
+
 # @lesson id=d1-lakehouse domain=1 title="Lakehouse, Delta Lake e Unity Catalog"
 
 Agora que você sabe o que é uma tabela e como o Spark processa dados, dá para entender **o problema que o Databricks resolve** e as três peças que aparecem em toda pergunta da prova: lakehouse, Delta Lake e Unity Catalog.

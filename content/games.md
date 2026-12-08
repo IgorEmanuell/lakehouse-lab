@@ -1181,3 +1181,99 @@ display(lojas.[[transform(adicionar_auditoria)]].select("name", "processado_em")
 `df.transform(funcao)` chama `funcao(df)`.
 ## Explicação
 Encadear funções pequenas com `.transform` deixa o pipeline legível e cada passo testável isoladamente.
+
+# @game id=g1-11 domain=1 type=blanks level=1 title="Condições combinadas"
+## Desafio
+Filtre as vendas no **pix** com **4 ou mais** unidades. Lembre: no PySpark não se usa `and`.
+## Código
+```python
+from pyspark.sql import functions as F
+vendas = spark.table("samples.bakehouse.sales_transactions")
+r = vendas.filter((F.col("paymentMethod") [[==]] "pix") [[&]] (F.col("quantity") >= 4))
+print(r.count())
+```
+## Peças
+=, and, |, &&, is
+## Dica
+Igualdade tem dois sinais. "E" no PySpark é um símbolo, não uma palavra.
+## Explicação
+`&` (e), `|` (ou), `~` (não), sempre com cada condição entre parênteses. Com `and`, o Python tentaria converter a coluna em verdadeiro/falso e daria erro.
+
+# @game id=g1-12 domain=1 type=blanks level=1 title="Nomear e fixar valores"
+## Desafio
+Calcule o valor bruto com um nome legível e acrescente a moeda fixa "BRL".
+## Código
+```python
+from pyspark.sql import functions as F
+vendas = spark.table("samples.bakehouse.sales_transactions")
+display(vendas.select("product",
+    (F.col("quantity") * F.col("unitPrice")).[[alias]]("bruto"),
+    F.[[lit]]("BRL").alias("moeda")).limit(3))
+```
+## Peças
+name, rename, value, const
+## Dica
+Um comando dá nome a uma coluna calculada; o outro cria uma coluna com valor literal.
+## Explicação
+`alias` é o `AS` do SQL. `lit` transforma um valor Python em coluna, igual em todas as linhas.
+
+# @game id=g1-13 domain=1 type=write level=2 title="Testar nulos do jeito certo"
+## Desafio
+Mantenha só as linhas em que `valor` é **nulo**.
+## Código
+```python
+from pyspark.sql import functions as F
+df = spark.createDataFrame([(1, 10.0), (2, None)], "id INT, valor DOUBLE")
+display(df.filter([[F.col("valor").isNull()]]))
+```
+## Aceita
+- F.col("valor").isnull()
+- "valor IS NULL"
+- df.valor.isNull()
+- df["valor"].isNull()
+## Dica
+Comparar com `None` usando `==` não funciona.
+## Explicação
+Qualquer comparação com nulo dá nulo, e o filtro descarta. Por isso existem `isNull()` e `isNotNull()`.
+
+# @game id=g1-14 domain=1 type=blanks level=2 title="Agrupar com várias métricas"
+## Desafio
+Por produto: número de vendas, unidades vendidas e clientes distintos.
+## Código
+```python
+from pyspark.sql import functions as F
+vendas = spark.table("samples.bakehouse.sales_transactions")
+r = vendas.[[groupBy]]("product").[[agg]](
+    F.count("*").alias("vendas"),
+    F.[[sum]]("quantity").alias("unidades"),
+    F.[[countDistinct]]("customerID").alias("clientes"))
+display(r.orderBy(F.desc("unidades")).limit(5))
+```
+## Peças
+select, having, total, distinct, collect
+## Dica
+Agrupe, depois agregue. Contar valores distintos tem função própria.
+## Explicação
+`groupBy` sozinho devolve um GroupedData que espera uma agregação. Por dentro, cada partição faz uma agregação parcial antes do shuffle.
+
+# @game id=g1-15 domain=1 type=order level=2 title="Pipeline do começo ao fim"
+## Desafio
+Monte o pipeline: ler, filtrar, juntar, agrupar e gravar.
+## Código
+```python
+from pyspark.sql import functions as F
+vendas = spark.table("samples.bakehouse.sales_transactions")
+lojas = spark.table("samples.bakehouse.sales_franchises")
+validas = vendas.filter(F.col("quantity") > 1)
+por_uf = validas.join(lojas, "franchiseID").groupBy("state").agg(F.sum("totalPrice").alias("faturamento"))
+por_uf.write.mode("overwrite").saveAsTable("main.default.jogo_faturamento_uf")
+display(spark.table("main.default.jogo_faturamento_uf").orderBy(F.desc("faturamento")))
+```
+## Peças
+```python
+por_uf = validas.groupBy("state").join(lojas, "franchiseID")
+```
+## Dica
+Só dá para agrupar por `state` depois do join que traz essa coluna.
+## Explicação
+O `write` é a ação que dispara tudo. Antes dele, cada linha só acrescentou passos ao plano.
