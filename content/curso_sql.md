@@ -1,6 +1,6 @@
 # @module n=1 title="Fundamentos da consulta" goal="SELECT, FROM, WHERE, NULL, ORDER BY, LIMIT, DISTINCT e tipos: a base de tudo, com a ordem em que o Spark realmente executa."
 
-Neste curso você vai do primeiro `SELECT` até consultas que se escrevem em times de dados de verdade: janelas, MERGE, tipos complexos e leitura de plano de execução. O dialeto é o **Databricks SQL** (o mesmo do Spark SQL), e todos os exemplos usam as tabelas de exemplo da padaria em `samples.bakehouse`, que também existem num workspace real do Databricks.
+Neste curso você vai do primeiro `SELECT` até consultas que se escrevem em times de dados de verdade: janelas, MERGE, tipos complexos e leitura de plano de execução. O dialeto é o **Databricks SQL** (o mesmo do Spark SQL), e todos os exemplos usam as tabelas de exemplo da padaria em `samples.padaria`, que também existem num workspace real do Databricks.
 
 Como estudar: rode cada exemplo, **mude alguma coisa** (um filtro, uma coluna) e rode de novo. Quem aprende SQL é quem erra consultas e lê a mensagem de erro.
 
@@ -10,14 +10,16 @@ Uma consulta SQL descreve **o que** você quer, não **como** buscar. Quem decid
 
 ## As tabelas deste curso
 
-Quatro tabelas da padaria fictícia, no catálogo `samples`, schema `bakehouse`:
+Quatro tabelas da padaria fictícia, no catálogo `samples`, schema `padaria`:
 
 | Tabela | Uma linha é… | Colunas principais |
 |---|---|---|
-| `sales_transactions` | uma venda | `transactionID`, `customerID`, `franchiseID`, `dateTime`, `product`, `quantity`, `unitPrice`, `totalPrice`, `paymentMethod` |
-| `sales_customers` | um cliente | `customerID`, `first_name`, `last_name`, `city`, `state` |
-| `sales_franchises` | uma loja | `franchiseID`, `name`, `city`, `state`, `size` |
-| `media_customer_reviews` | uma avaliação | `review_id`, `franchiseID`, `review`, `review_date` |
+| `vendas` | uma venda | `id_transacao`, `id_cliente`, `id_franquia`, `data_hora`, `produto`, `quantidade`, `preco_unitario`, `valor_total`, `forma_pagamento` |
+| `clientes` | um cliente | `id_cliente`, `nome`, `sobrenome`, `cidade`, `estado` |
+| `franquias` | uma loja | `id_franquia`, `nome`, `cidade`, `estado`, `porte` |
+| `avaliacoes` | uma avaliação | `id_avaliacao`, `id_franquia`, `texto`, `data_avaliacao` |
+
+> **No Databricks de verdade:** este dataset existe como `samples.bakehouse`, com tabelas e colunas em inglês (`sales_transactions`, `totalPrice`...). Aqui os nomes foram traduzidos para facilitar o estudo. Os comandos e funções são os mesmos.
 
 O nome completo de uma tabela no Unity Catalog tem **três partes**: `catálogo.schema.tabela`. Você pode encurtar com `USE CATALOG` e `USE SCHEMA`, mas em código de produção o nome completo evita surpresas.
 
@@ -30,14 +32,14 @@ O nome completo de uma tabela no Unity Catalog tem **três partes**: `catálogo.
 **Como funciona:** o `FROM` diz de onde vêm as linhas; o `SELECT` diz o que mostrar de cada linha. `*` significa "todas as colunas".
 
 ```sql
-SELECT * FROM samples.bakehouse.sales_transactions LIMIT 5
+SELECT * FROM samples.padaria.vendas LIMIT 5
 ```
 
 Em análise exploratória, `SELECT *` é ótimo. Em código que vai para produção, **liste as colunas**: se alguém adicionar uma coluna na tabela, seu resultado não muda sem você saber, e o Spark lê menos dados (formatos colunares como Delta e Parquet só leem as colunas pedidas).
 
 ```sql
-SELECT transactionID, product, quantity, totalPrice
-FROM samples.bakehouse.sales_transactions
+SELECT id_transacao, produto, quantidade, valor_total
+FROM samples.padaria.vendas
 LIMIT 5
 ```
 
@@ -47,21 +49,21 @@ No `SELECT` cabem **expressões**, não só colunas: contas, funções, textos. 
 
 ```sql
 SELECT
-  product                          AS produto,
-  quantity * unitPrice             AS valor_calculado,
-  totalPrice,
-  totalPrice - quantity * unitPrice AS diferenca,
-  upper(paymentMethod)             AS pagamento,
-  'loja ' || franchiseID           AS loja
-FROM samples.bakehouse.sales_transactions
+  produto,
+  quantidade * preco_unitario             AS valor_calculado,
+  valor_total,
+  valor_total - quantidade * preco_unitario AS diferenca,
+  upper(forma_pagamento)             AS pagamento,
+  'loja ' || id_franquia           AS loja
+FROM samples.padaria.vendas
 LIMIT 5
 ```
 
 Repare em três coisas:
 
 - `||` concatena textos (o mesmo que `concat(a, b)`).
-- O `AS` é opcional (`quantity * unitPrice valor_calculado` também funciona), mas deixá-lo explícito torna o código mais legível.
-- Nomes com espaço ou acento precisam de crase: ``SELECT totalPrice AS `valor total` ``. Evite: use `snake_case`.
+- O `AS` é opcional (`quantidade * preco_unitario valor_calculado` também funciona), mas deixá-lo explícito torna o código mais legível.
+- Nomes com espaço ou acento precisam de crase: ``SELECT valor_total AS `valor total` ``. Evite: use `snake_case`.
 
 ## A ordem lógica de execução
 
@@ -85,8 +87,8 @@ Mas o Spark **avalia** nesta:
 A consequência prática mais importante: **o apelido criado no SELECT ainda não existe no WHERE**, porque o WHERE roda antes. Esta consulta falha no Databricks:
 
 ```sql norun
-SELECT product, quantity * unitPrice AS valor
-FROM samples.bakehouse.sales_transactions
+SELECT produto, quantidade * preco_unitario AS valor
+FROM samples.padaria.vendas
 WHERE valor > 100
 -- [UNRESOLVED_COLUMN.WITH_SUGGESTION] A column, variable, or function parameter
 -- with name `valor` cannot be resolved.
@@ -95,17 +97,17 @@ WHERE valor > 100
 > **Observação:** o Databricks aceita reutilizar um apelido **dentro do próprio SELECT** (o chamado *lateral column alias*: `SELECT a * 2 AS b, b + 1 AS c`), mas não no WHERE. O simulador daqui é mais permissivo e às vezes aceita o apelido no WHERE: não conte com isso. O hábito seguro é repetir a expressão no WHERE ou usar uma subconsulta/CTE (módulo 4).
 
 ```sql
-SELECT product, quantity * unitPrice AS valor
-FROM samples.bakehouse.sales_transactions
-WHERE quantity * unitPrice > 100
+SELECT produto, quantidade * preco_unitario AS valor
+FROM samples.padaria.vendas
+WHERE quantidade * preco_unitario > 100
 LIMIT 5
 ```
 
 Já no `ORDER BY` o apelido existe, porque ele roda depois do SELECT:
 
 ```sql
-SELECT product, quantity * unitPrice AS valor
-FROM samples.bakehouse.sales_transactions
+SELECT produto, quantidade * preco_unitario AS valor
+FROM samples.padaria.vendas
 ORDER BY valor DESC
 LIMIT 5
 ```
@@ -115,11 +117,11 @@ LIMIT 5
 Antes de consultar uma tabela nova, olhe o schema dela:
 
 ```sql
-DESCRIBE samples.bakehouse.sales_transactions
+DESCRIBE samples.padaria.vendas
 ```
 
 ```sql
-SHOW TABLES IN samples.bakehouse
+SHOW TABLES IN samples.padaria
 ```
 
 `DESCRIBE TABLE EXTENDED` mostra também dono, local, formato e propriedades. `DESCRIBE DETAIL` (só para Delta) mostra número de arquivos e tamanho.
@@ -141,10 +143,10 @@ O `WHERE` recebe uma **condição** e mantém só as linhas em que ela é verdad
 ### `=`, `<>` (ou `!=`), `>`, `>=`, `<`, `<=`
 
 ```sql
-SELECT transactionID, product, totalPrice
-FROM samples.bakehouse.sales_transactions
-WHERE totalPrice >= 200
-ORDER BY totalPrice DESC
+SELECT id_transacao, produto, valor_total
+FROM samples.padaria.vendas
+WHERE valor_total >= 200
+ORDER BY valor_total DESC
 ```
 
 ### `AND`, `OR`, `NOT` e parênteses
@@ -153,9 +155,9 @@ ORDER BY totalPrice DESC
 
 ```sql
 -- vendas no pix OU vendas grandes de qualquer forma de pagamento?
-SELECT product, quantity, paymentMethod
-FROM samples.bakehouse.sales_transactions
-WHERE paymentMethod = 'pix' AND (quantity >= 8 OR product = 'Torta de limão')
+SELECT produto, quantidade, forma_pagamento
+FROM samples.padaria.vendas
+WHERE forma_pagamento = 'pix' AND (quantidade >= 8 OR produto = 'Torta de limão')
 LIMIT 10
 ```
 
@@ -168,9 +170,9 @@ Tire os parênteses e compare os resultados: sem eles, a consulta vira `(pix AND
 Equivale a vários `OR` com `=`.
 
 ```sql
-SELECT DISTINCT product
-FROM samples.bakehouse.sales_transactions
-WHERE product IN ('Baguete', 'Croissant', 'Kombucha')
+SELECT DISTINCT produto
+FROM samples.padaria.vendas
+WHERE produto IN ('Baguete', 'Croissant', 'Kombucha')
 ```
 
 ### `BETWEEN a AND b`
@@ -178,9 +180,9 @@ WHERE product IN ('Baguete', 'Croissant', 'Kombucha')
 Inclui **as duas pontas**. Cuidado com datas e horários (veja a pegadinha no fim).
 
 ```sql
-SELECT transactionID, totalPrice
-FROM samples.bakehouse.sales_transactions
-WHERE totalPrice BETWEEN 100 AND 110
+SELECT id_transacao, valor_total
+FROM samples.padaria.vendas
+WHERE valor_total BETWEEN 100 AND 110
 ```
 
 ### `LIKE` e `ILIKE`
@@ -188,9 +190,9 @@ WHERE totalPrice BETWEEN 100 AND 110
 Padrões de texto: `%` casa com qualquer sequência (inclusive vazia) e `_` com exatamente um caractere. `ILIKE` ignora maiúsculas e minúsculas.
 
 ```sql
-SELECT DISTINCT product
-FROM samples.bakehouse.sales_transactions
-WHERE product ILIKE '%ca%'
+SELECT DISTINCT produto
+FROM samples.padaria.vendas
+WHERE produto ILIKE '%ca%'
 ```
 
 Para padrões mais complexos existe `RLIKE` (ou `regexp`), com expressões regulares, que você verá no módulo 5.
@@ -236,8 +238,8 @@ Se a lista de um `NOT IN` tiver um `NULL`, **nenhuma linha passa**: `x NOT IN (1
 
 ```sql
 SELECT count(*) AS linhas
-FROM samples.bakehouse.sales_transactions
-WHERE franchiseID NOT IN (1, 2, NULL)
+FROM samples.padaria.vendas
+WHERE id_franquia NOT IN (1, 2, NULL)
 ```
 
 Zero linhas. Quando a lista vem de uma subconsulta que pode ter nulos, prefira `NOT EXISTS` (módulo 3).
@@ -247,7 +249,7 @@ Zero linhas. Quando a lista vem de uma subconsulta que pode ter nulos, prefira `
 - Filtre **o mais cedo possível**: filtros no WHERE de uma tabela Delta são empurrados para a leitura (*predicate pushdown*) e o Spark pula arquivos inteiros usando estatísticas de mínimo e máximo por arquivo.
 - Colunas de data costumam ser o filtro mais importante de uma consulta. Em tabelas grandes, uma consulta sem filtro de data é suspeita.
 
-> **Pegadinha:** `dateTime BETWEEN '2025-01-01' AND '2025-01-31'` **perde** as vendas do dia 31 depois da meia-noite, porque `'2025-01-31'` vira `2025-01-31 00:00:00`. Para intervalos de tempo, use `>= início AND < fim_exclusivo`: `dateTime >= '2025-01-01' AND dateTime < '2025-02-01'`.
+> **Pegadinha:** `data_hora BETWEEN '2025-01-01' AND '2025-01-31'` **perde** as vendas do dia 31 depois da meia-noite, porque `'2025-01-31'` vira `2025-01-31 00:00:00`. Para intervalos de tempo, use `>= início AND < fim_exclusivo`: `data_hora >= '2025-01-01' AND data_hora < '2025-02-01'`.
 
 # @lesson id=sql-1-3 mod=1 title="Ordenar, limitar, eliminar duplicatas e entender tipos"
 
@@ -256,9 +258,9 @@ Zero linhas. Quando a lista vem de uma subconsulta que pode ter nulos, prefira `
 Ordena o resultado. `ASC` (crescente) é o padrão; `DESC` inverte. Dá para ordenar por várias colunas: a segunda desempata a primeira.
 
 ```sql
-SELECT product, paymentMethod, totalPrice
-FROM samples.bakehouse.sales_transactions
-ORDER BY product ASC, totalPrice DESC
+SELECT produto, forma_pagamento, valor_total
+FROM samples.padaria.vendas
+ORDER BY produto ASC, valor_total DESC
 LIMIT 10
 ```
 
@@ -280,9 +282,9 @@ ORDER BY x DESC NULLS FIRST
 `LIMIT n` corta o resultado em `n` linhas; `OFFSET k` pula as `k` primeiras. Juntos fazem paginação:
 
 ```sql
-SELECT transactionID, totalPrice
-FROM samples.bakehouse.sales_transactions
-ORDER BY totalPrice DESC
+SELECT id_transacao, valor_total
+FROM samples.padaria.vendas
+ORDER BY valor_total DESC
 LIMIT 3 OFFSET 3
 ```
 
@@ -293,13 +295,13 @@ Isso traz do 4º ao 6º maior valor. Para "top N por grupo" (as 3 maiores vendas
 Remove linhas repetidas **considerando todas as colunas do SELECT**.
 
 ```sql
-SELECT DISTINCT paymentMethod FROM samples.bakehouse.sales_transactions
+SELECT DISTINCT forma_pagamento FROM samples.padaria.vendas
 ```
 
 ```sql
-SELECT DISTINCT product, paymentMethod
-FROM samples.bakehouse.sales_transactions
-ORDER BY product
+SELECT DISTINCT produto, forma_pagamento
+FROM samples.padaria.vendas
+ORDER BY produto
 LIMIT 8
 ```
 
@@ -330,8 +332,8 @@ SELECT typeof(1) AS a, typeof(1.5) AS b, typeof('x') AS c, typeof(DATE'2025-01-3
 `CAST(x AS tipo)` converte. O atalho `x::tipo` faz o mesmo.
 
 ```sql
-SELECT CAST('42' AS INT) + 1 AS soma, '3.5'::DOUBLE * 2 AS dobro, CAST(dateTime AS DATE) AS dia
-FROM samples.bakehouse.sales_transactions
+SELECT CAST('42' AS INT) + 1 AS soma, '3.5'::DOUBLE * 2 AS dobro, CAST(data_hora AS DATE) AS dia
+FROM samples.padaria.vendas
 LIMIT 3
 ```
 
@@ -349,16 +351,16 @@ Uma consulta completa do módulo 1: as 5 vendas de maior valor no pix, de produt
 
 ```sql
 SELECT
-  transactionID,
-  CAST(dateTime AS DATE)          AS dia,
-  product                         AS produto,
-  quantity                        AS qtd,
-  format_number(totalPrice, 2)    AS valor
-FROM samples.bakehouse.sales_transactions
-WHERE paymentMethod = 'pix'
-  AND product NOT IN ('Kombucha', 'Suco de laranja 1L')
-  AND totalPrice IS NOT NULL
-ORDER BY totalPrice DESC
+  id_transacao,
+  CAST(data_hora AS DATE)          AS dia,
+  produto,
+  quantidade                        AS qtd,
+  format_number(valor_total, 2)    AS valor
+FROM samples.padaria.vendas
+WHERE forma_pagamento = 'pix'
+  AND produto NOT IN ('Kombucha', 'Suco de laranja 1L')
+  AND valor_total IS NOT NULL
+ORDER BY valor_total DESC
 LIMIT 5
 ```
 
@@ -382,13 +384,13 @@ Sem `GROUP BY`, uma função de agregação resume **todas** as linhas em uma s�
 ```sql
 SELECT
   count(*)                  AS vendas,
-  count(customerID)         AS vendas_com_cliente,
-  count(DISTINCT customerID) AS clientes_unicos,
-  sum(totalPrice)           AS receita,
-  round(avg(totalPrice), 2) AS ticket_medio,
-  min(dateTime)             AS primeira_venda,
-  max(dateTime)             AS ultima_venda
-FROM samples.bakehouse.sales_transactions
+  count(id_cliente)         AS vendas_com_cliente,
+  count(DISTINCT id_cliente) AS clientes_unicos,
+  sum(valor_total)           AS receita,
+  round(avg(valor_total), 2) AS ticket_medio,
+  min(data_hora)             AS primeira_venda,
+  max(data_hora)             AS ultima_venda
+FROM samples.padaria.vendas
 ```
 
 Diferenças que caem em entrevista:
@@ -406,30 +408,30 @@ Diferenças que caem em entrevista:
 **Como funciona:** o Spark separa as linhas em grupos pela chave e aplica as funções de agregação dentro de cada grupo. Num cluster, isso acontece em duas fases: cada partição pré-agrega o que tem (agregação parcial), as linhas são redistribuídas pela chave (**shuffle**) e uma agregação final junta os parciais. Você vai ver essas fases no plano de execução no módulo 7.
 
 ```sql
-SELECT paymentMethod, count(*) AS vendas, sum(totalPrice) AS receita
-FROM samples.bakehouse.sales_transactions
-GROUP BY paymentMethod
+SELECT forma_pagamento, count(*) AS vendas, sum(valor_total) AS receita
+FROM samples.padaria.vendas
+GROUP BY forma_pagamento
 ORDER BY receita DESC
 ```
 
 A regra de ouro: **toda coluna do SELECT que não está dentro de uma agregação precisa estar no GROUP BY.** Rode e leia o erro:
 
 ```sql
-SELECT paymentMethod, product, count(*) AS vendas
-FROM samples.bakehouse.sales_transactions
-GROUP BY paymentMethod
+SELECT forma_pagamento, produto, count(*) AS vendas
+FROM samples.padaria.vendas
+GROUP BY forma_pagamento
 ```
 
-O Spark não sabe qual `product` mostrar para o grupo "pix", que tem vários. Ou você agrupa também por produto, ou agrega o produto (`count(DISTINCT product)`, `collect_set(product)`), ou declara que tanto faz com `any_value(product)`.
+O Spark não sabe qual `produto` mostrar para o grupo "pix", que tem vários. Ou você agrupa também por produto, ou agrega o produto (`count(DISTINCT produto)`, `collect_set(produto)`), ou declara que tanto faz com `any_value(produto)`.
 
 ### Agrupar por expressão
 
 Você pode agrupar por qualquer expressão, como o mês de uma data:
 
 ```sql
-SELECT date_trunc('MONTH', dateTime) AS mes, count(*) AS vendas, round(sum(totalPrice), 2) AS receita
-FROM samples.bakehouse.sales_transactions
-GROUP BY date_trunc('MONTH', dateTime)
+SELECT date_trunc('MONTH', data_hora) AS mes, count(*) AS vendas, round(sum(valor_total), 2) AS receita
+FROM samples.padaria.vendas
+GROUP BY date_trunc('MONTH', data_hora)
 ORDER BY mes
 ```
 
@@ -438,10 +440,10 @@ ORDER BY mes
 Atalho do Databricks: agrupa automaticamente por **todas as colunas do SELECT que não são agregações**. Reduz o erro de esquecer uma coluna.
 
 ```sql
-SELECT franchiseID, paymentMethod, count(*) AS vendas
-FROM samples.bakehouse.sales_transactions
+SELECT id_franquia, forma_pagamento, count(*) AS vendas
+FROM samples.padaria.vendas
 GROUP BY ALL
-ORDER BY franchiseID, paymentMethod
+ORDER BY id_franquia, forma_pagamento
 LIMIT 6
 ```
 
@@ -449,13 +451,13 @@ LIMIT 6
 
 ```sql
 SELECT
-  product,
-  median(totalPrice)                 AS mediana,
-  percentile_approx(totalPrice, 0.9) AS p90,
-  max_by(customerID, totalPrice)     AS cliente_da_maior_venda,
-  collect_set(paymentMethod)         AS formas_de_pagamento
-FROM samples.bakehouse.sales_transactions
-GROUP BY product
+  produto,
+  median(valor_total)                 AS mediana,
+  percentile_approx(valor_total, 0.9) AS p90,
+  max_by(id_cliente, valor_total)     AS cliente_da_maior_venda,
+  collect_set(forma_pagamento)         AS formas_de_pagamento
+FROM samples.padaria.vendas
+GROUP BY produto
 ORDER BY mediana DESC
 LIMIT 5
 ```
@@ -478,10 +480,10 @@ LIMIT 5
 O `WHERE` filtra **linhas antes** de agrupar. O `HAVING` filtra **grupos depois** de agrupar, e por isso pode usar agregações.
 
 ```sql
-SELECT product, count(*) AS vendas, round(avg(totalPrice), 2) AS ticket
-FROM samples.bakehouse.sales_transactions
-WHERE paymentMethod <> 'dinheiro'
-GROUP BY product
+SELECT produto, count(*) AS vendas, round(avg(valor_total), 2) AS ticket
+FROM samples.padaria.vendas
+WHERE forma_pagamento <> 'dinheiro'
+GROUP BY produto
 HAVING count(*) >= 25
 ORDER BY ticket DESC
 ```
@@ -500,14 +502,14 @@ Leia na ordem de execução: tira as vendas em dinheiro (WHERE), agrupa por prod
 
 ```sql
 SELECT
-  transactionID,
-  totalPrice,
+  id_transacao,
+  valor_total,
   CASE
-    WHEN totalPrice >= 150 THEN 'alto'
-    WHEN totalPrice >= 50  THEN 'médio'
+    WHEN valor_total >= 150 THEN 'alto'
+    WHEN valor_total >= 50  THEN 'médio'
     ELSE 'baixo'
   END AS faixa
-FROM samples.bakehouse.sales_transactions
+FROM samples.padaria.vendas
 LIMIT 8
 ```
 
@@ -516,9 +518,9 @@ A ordem importa: se `>= 50` viesse primeiro, nenhuma venda seria "alto".
 Existe também a forma simples, que compara uma coluna com valores:
 
 ```sql
-SELECT DISTINCT paymentMethod,
-  CASE paymentMethod WHEN 'pix' THEN 'instantâneo' WHEN 'cartao' THEN 'cartão' ELSE 'outro' END AS tipo
-FROM samples.bakehouse.sales_transactions
+SELECT DISTINCT forma_pagamento,
+  CASE forma_pagamento WHEN 'pix' THEN 'instantâneo' WHEN 'cartao' THEN 'cartão' ELSE 'outro' END AS tipo
+FROM samples.padaria.vendas
 ```
 
 Para uma condição só, `if(condição, valor_se_sim, valor_se_não)` é mais curto.
@@ -529,13 +531,13 @@ O padrão mais útil desta lição: **CASE dentro de uma agregação** transform
 
 ```sql
 SELECT
-  franchiseID,
+  id_franquia,
   count(*) AS vendas,
-  sum(CASE WHEN paymentMethod = 'pix' THEN totalPrice ELSE 0 END) AS receita_pix,
-  sum(CASE WHEN paymentMethod = 'cartao' THEN totalPrice ELSE 0 END) AS receita_cartao
-FROM samples.bakehouse.sales_transactions
-GROUP BY franchiseID
-ORDER BY franchiseID
+  sum(CASE WHEN forma_pagamento = 'pix' THEN valor_total ELSE 0 END) AS receita_pix,
+  sum(CASE WHEN forma_pagamento = 'cartao' THEN valor_total ELSE 0 END) AS receita_cartao
+FROM samples.padaria.vendas
+GROUP BY id_franquia
+ORDER BY id_franquia
 LIMIT 5
 ```
 
@@ -545,13 +547,13 @@ O Databricks tem duas formas mais limpas de escrever o mesmo:
 
 ```sql
 SELECT
-  franchiseID,
-  count(*) FILTER (WHERE paymentMethod = 'pix')     AS vendas_pix,
-  sum(totalPrice) FILTER (WHERE quantity >= 5)      AS receita_atacado,
-  count_if(totalPrice >= 150)                       AS vendas_altas
-FROM samples.bakehouse.sales_transactions
-GROUP BY franchiseID
-ORDER BY franchiseID
+  id_franquia,
+  count(*) FILTER (WHERE forma_pagamento = 'pix')     AS vendas_pix,
+  sum(valor_total) FILTER (WHERE quantidade >= 5)      AS receita_atacado,
+  count_if(valor_total >= 150)                       AS vendas_altas
+FROM samples.padaria.vendas
+GROUP BY id_franquia
+ORDER BY id_franquia
 LIMIT 5
 ```
 
@@ -563,10 +565,10 @@ Para "percentual de vendas no pix", divida duas agregações. A média de uma co
 
 ```sql
 SELECT
-  product,
-  round(100 * avg(CASE WHEN paymentMethod = 'pix' THEN 1 ELSE 0 END), 1) AS pct_pix
-FROM samples.bakehouse.sales_transactions
-GROUP BY product
+  produto,
+  round(100 * avg(CASE WHEN forma_pagamento = 'pix' THEN 1 ELSE 0 END), 1) AS pct_pix
+FROM samples.padaria.vendas
+GROUP BY produto
 ORDER BY pct_pix DESC
 LIMIT 5
 ```
@@ -577,16 +579,16 @@ Um resumo por produto, do jeito que vai para um painel: volume, receita, ticket,
 
 ```sql
 SELECT
-  product                                              AS produto,
+  produto,
   count(*)                                             AS vendas,
-  round(sum(totalPrice), 2)                            AS receita,
-  round(avg(totalPrice), 2)                            AS ticket_medio,
-  round(100 * count_if(paymentMethod = 'pix') / count(*), 1) AS pct_pix,
-  CASE WHEN sum(totalPrice) >= 4000 THEN 'A'
-       WHEN sum(totalPrice) >= 2000 THEN 'B'
+  round(sum(valor_total), 2)                            AS receita,
+  round(avg(valor_total), 2)                            AS ticket_medio,
+  round(100 * count_if(forma_pagamento = 'pix') / count(*), 1) AS pct_pix,
+  CASE WHEN sum(valor_total) >= 4000 THEN 'A'
+       WHEN sum(valor_total) >= 2000 THEN 'B'
        ELSE 'C' END                                    AS curva
-FROM samples.bakehouse.sales_transactions
-GROUP BY product
+FROM samples.padaria.vendas
+GROUP BY produto
 HAVING count(*) >= 20
 ORDER BY receita DESC
 ```
@@ -611,10 +613,10 @@ Relatórios pedem subtotais e totais gerais. Em vez de rodar três consultas e j
 **Como funciona:** cada conjunto entre parênteses é um "GROUP BY" separado; os resultados são empilhados. Nas linhas de um conjunto, as colunas que não fazem parte dele aparecem como `NULL`. `()` é o total geral.
 
 ```sql
-SELECT paymentMethod, product, count(*) AS vendas
-FROM samples.bakehouse.sales_transactions
-GROUP BY GROUPING SETS ((paymentMethod), (product), ())
-ORDER BY paymentMethod NULLS LAST, product NULLS LAST
+SELECT forma_pagamento, produto, count(*) AS vendas
+FROM samples.padaria.vendas
+GROUP BY GROUPING SETS ((forma_pagamento), (produto), ())
+ORDER BY forma_pagamento NULLS LAST, produto NULLS LAST
 ```
 
 ## ROLLUP: hierarquia de subtotais
@@ -622,11 +624,11 @@ ORDER BY paymentMethod NULLS LAST, product NULLS LAST
 `ROLLUP(a, b)` é o atalho para `GROUPING SETS ((a, b), (a), ())`: detalhe, subtotal por `a` e total geral. Serve para hierarquias (ano > mês, estado > cidade).
 
 ```sql
-SELECT paymentMethod, product, round(sum(totalPrice), 2) AS receita
-FROM samples.bakehouse.sales_transactions
-WHERE product IN ('Baguete', 'Croissant')
-GROUP BY ROLLUP (paymentMethod, product)
-ORDER BY paymentMethod NULLS LAST, product NULLS LAST
+SELECT forma_pagamento, produto, round(sum(valor_total), 2) AS receita
+FROM samples.padaria.vendas
+WHERE produto IN ('Baguete', 'Croissant')
+GROUP BY ROLLUP (forma_pagamento, produto)
+ORDER BY forma_pagamento NULLS LAST, produto NULLS LAST
 ```
 
 ## CUBE: todas as combinações
@@ -639,11 +641,11 @@ Se a própria coluna tiver nulos, como distinguir "NULL porque é subtotal" de "
 
 ```sql
 SELECT
-  CASE WHEN grouping(paymentMethod) = 1 THEN 'TOTAL' ELSE paymentMethod END AS pagamento,
+  CASE WHEN grouping(forma_pagamento) = 1 THEN 'TOTAL' ELSE forma_pagamento END AS pagamento,
   count(*) AS vendas,
-  grouping(paymentMethod) AS eh_total
-FROM samples.bakehouse.sales_transactions
-GROUP BY CUBE (paymentMethod)
+  grouping(forma_pagamento) AS eh_total
+FROM samples.padaria.vendas
+GROUP BY CUBE (forma_pagamento)
 ORDER BY eh_total, pagamento
 ```
 
@@ -657,16 +659,16 @@ ORDER BY eh_total, pagamento
 
 ```sql
 SELECT * FROM (
-  SELECT product, paymentMethod, totalPrice
-  FROM samples.bakehouse.sales_transactions
+  SELECT produto, forma_pagamento, valor_total
+  FROM samples.padaria.vendas
 )
 PIVOT (
-  sum(totalPrice) FOR paymentMethod IN ('pix', 'cartao', 'dinheiro')
+  sum(valor_total) FOR forma_pagamento IN ('pix', 'cartao', 'dinheiro')
 )
-ORDER BY product
+ORDER BY produto
 ```
 
-Cada valor da lista vira uma coluna com esse nome (dá para renomear com `'pix' AS pix_total`). A subconsulta escolhe só as colunas que importam: toda coluna que sobra nela (aqui, `product`) vira chave de agrupamento. Esqueça isso e o PIVOT agrupa por colunas que você não queria.
+Cada valor da lista vira uma coluna com esse nome (dá para renomear com `'pix' AS pix_total`). A subconsulta escolhe só as colunas que importam: toda coluna que sobra nela (aqui, `produto`) vira chave de agrupamento. Esqueça isso e o PIVOT agrupa por colunas que você não queria.
 
 O inverso, colunas virando linhas, é o `UNPIVOT`, usado para normalizar planilhas largas:
 
@@ -680,7 +682,7 @@ UNPIVOT (receita FOR pagamento IN (pix, cartao, dinheiro))
 - Ferramentas de BI (Databricks AI/BI, Power BI) fazem pivot e subtotal na tela. No SQL, use para **tabelas de relatório** que precisam ser exportadas prontas, ou para gerar colunas de features em ciência de dados.
 - `GROUPING SETS` substitui várias consultas e UNIONs, e lê a tabela uma vez só.
 
-> **Pegadinha:** com `ROLLUP`, o total geral aparece como uma linha com **todas** as colunas de agrupamento nulas. Se você filtrar `WHERE paymentMethod IS NOT NULL` numa consulta por cima, some com os subtotais sem perceber.
+> **Pegadinha:** com `ROLLUP`, o total geral aparece como uma linha com **todas** as colunas de agrupamento nulas. Se você filtrar `WHERE forma_pagamento IS NOT NULL` numa consulta por cima, some com os subtotais sem perceber.
 
 # @module n=3 title="Combinar tabelas: joins, conjuntos e subconsultas" goal="INNER, LEFT, FULL, SEMI e ANTI JOIN, UNION, INTERSECT, EXCEPT, IN, EXISTS e subconsultas correlacionadas."
 
@@ -690,7 +692,7 @@ Dados de verdade vivem espalhados: vendas numa tabela, clientes noutra, lojas no
 
 ## A ideia
 
-Um JOIN combina linhas de duas tabelas que satisfazem uma condição, normalmente "a chave de uma é igual à chave da outra". Cada venda tem um `franchiseID`; a tabela de lojas tem uma linha por `franchiseID`. Juntando, cada venda ganha o nome e a cidade da loja.
+Um JOIN combina linhas de duas tabelas que satisfazem uma condição, normalmente "a chave de uma é igual à chave da outra". Cada venda tem um `id_franquia`; a tabela de lojas tem uma linha por `id_franquia`. Juntando, cada venda ganha o nome e a cidade da loja.
 
 ## INNER JOIN
 
@@ -699,16 +701,16 @@ Um JOIN combina linhas de duas tabelas que satisfazem uma condição, normalment
 **Para que serve:** manter só as linhas que **têm par** nas duas tabelas.
 
 ```sql
-SELECT t.transactionID, t.product, t.totalPrice, f.name AS loja, f.city
-FROM samples.bakehouse.sales_transactions AS t
-JOIN samples.bakehouse.sales_franchises AS f
-  ON t.franchiseID = f.franchiseID
+SELECT t.id_transacao, t.produto, t.valor_total, f.nome AS loja, f.cidade
+FROM samples.padaria.vendas AS t
+JOIN samples.padaria.franquias AS f
+  ON t.id_franquia = f.id_franquia
 LIMIT 5
 ```
 
 - `JOIN` sozinho é `INNER JOIN`.
-- Os apelidos `t` e `f` tornam o código curto e evitam ambiguidade: as duas tabelas têm `franchiseID` e `city`, então `city` sem prefixo seria ambíguo.
-- Quando a coluna tem o mesmo nome dos dois lados, `USING (franchiseID)` substitui o `ON` e devolve a coluna uma vez só.
+- Os apelidos `t` e `f` tornam o código curto e evitam ambiguidade: as duas tabelas têm `id_franquia` e `cidade`, então `cidade` sem prefixo seria ambíguo.
+- Quando a coluna tem o mesmo nome dos dois lados, `USING (id_franquia)` substitui o `ON` e devolve a coluna uma vez só.
 
 ## LEFT JOIN
 
@@ -719,16 +721,16 @@ LIMIT 5
 **Pergunta típica:** "quais lojas **não** tiveram avaliação?" Comece pela tabela que não pode perder linhas (lojas) e faça LEFT JOIN na outra:
 
 ```sql
-SELECT f.franchiseID, f.name, count(r.review_id) AS avaliacoes
-FROM samples.bakehouse.sales_franchises f
-LEFT JOIN samples.bakehouse.media_customer_reviews r
-  ON f.franchiseID = r.franchiseID
-GROUP BY f.franchiseID, f.name
-ORDER BY avaliacoes, f.franchiseID
+SELECT f.id_franquia, f.nome, count(r.id_avaliacao) AS avaliacoes
+FROM samples.padaria.franquias f
+LEFT JOIN samples.padaria.avaliacoes r
+  ON f.id_franquia = r.id_franquia
+GROUP BY f.id_franquia, f.nome
+ORDER BY avaliacoes, f.id_franquia
 LIMIT 6
 ```
 
-Repare no `count(r.review_id)`: conta só os pares reais. `count(*)` daria 1 para lojas sem avaliação, porque a linha da loja existe.
+Repare no `count(r.id_avaliacao)`: conta só os pares reais. `count(*)` daria 1 para lojas sem avaliação, porque a linha da loja existe.
 
 `RIGHT JOIN` é o espelho (mantém tudo da direita). Quase ninguém usa: inverta a ordem das tabelas e use LEFT, que é mais fácil de ler.
 
@@ -739,18 +741,18 @@ Um filtro sobre a tabela da direita no **WHERE** desfaz o LEFT JOIN, porque elim
 ```sql
 -- filtro no ON: lojas sem avaliação positiva continuam aparecendo (com 0)
 SELECT count(*) AS linhas
-FROM samples.bakehouse.sales_franchises f
-LEFT JOIN samples.bakehouse.media_customer_reviews r
-  ON f.franchiseID = r.franchiseID AND r.review ILIKE '%perfeito%'
+FROM samples.padaria.franquias f
+LEFT JOIN samples.padaria.avaliacoes r
+  ON f.id_franquia = r.id_franquia AND r.texto ILIKE '%perfeito%'
 ```
 
 ```sql
 -- filtro no WHERE: virou INNER JOIN sem você perceber
 SELECT count(*) AS linhas
-FROM samples.bakehouse.sales_franchises f
-LEFT JOIN samples.bakehouse.media_customer_reviews r
-  ON f.franchiseID = r.franchiseID
-WHERE r.review ILIKE '%perfeito%'
+FROM samples.padaria.franquias f
+LEFT JOIN samples.padaria.avaliacoes r
+  ON f.id_franquia = r.id_franquia
+WHERE r.texto ILIKE '%perfeito%'
 ```
 
 Regra: condições sobre a tabela "opcional" de um LEFT JOIN vão no `ON`.
@@ -762,11 +764,11 @@ Mantém tudo dos dois lados, com `NULL` onde falta par. É a ferramenta de **rec
 ```sql
 SELECT
   count(*) AS total,
-  count_if(f.franchiseID IS NULL) AS so_em_avaliacoes,
-  count_if(r.review_id IS NULL)   AS lojas_sem_avaliacao
-FROM samples.bakehouse.sales_franchises f
-FULL OUTER JOIN samples.bakehouse.media_customer_reviews r
-  ON f.franchiseID = r.franchiseID
+  count_if(f.id_franquia IS NULL) AS so_em_avaliacoes,
+  count_if(r.id_avaliacao IS NULL)   AS lojas_sem_avaliacao
+FROM samples.padaria.franquias f
+FULL OUTER JOIN samples.padaria.avaliacoes r
+  ON f.id_franquia = r.id_franquia
 ```
 
 ## Cardinalidade: o JOIN que multiplica linhas
@@ -776,13 +778,13 @@ O bug mais comum: juntar duas tabelas em que a chave **se repete dos dois lados*
 Antes de juntar, pergunte: **a chave é única em pelo menos um dos lados?** Confira:
 
 ```sql
-SELECT franchiseID, count(*) AS n
-FROM samples.bakehouse.sales_franchises
-GROUP BY franchiseID
+SELECT id_franquia, count(*) AS n
+FROM samples.padaria.franquias
+GROUP BY id_franquia
 HAVING count(*) > 1
 ```
 
-Zero linhas: `franchiseID` é único nas lojas, então o JOIN venda → loja não multiplica. Faça essa checagem sempre que juntar uma tabela que você não conhece.
+Zero linhas: `id_franquia` é único nas lojas, então o JOIN venda → loja não multiplica. Faça essa checagem sempre que juntar uma tabela que você não conhece.
 
 ## CROSS JOIN
 
@@ -790,8 +792,8 @@ Produto cartesiano: cada linha de A com cada linha de B, sem condição. Útil p
 
 ```sql
 SELECT count(*) AS combinacoes
-FROM (SELECT DISTINCT franchiseID FROM samples.bakehouse.sales_franchises)
-CROSS JOIN (SELECT DISTINCT product FROM samples.bakehouse.sales_transactions)
+FROM (SELECT DISTINCT id_franquia FROM samples.padaria.franquias)
+CROSS JOIN (SELECT DISTINCT produto FROM samples.padaria.vendas)
 ```
 
 ## Juntando as peças
@@ -800,14 +802,14 @@ Receita por cidade da loja e estado do cliente, só de clientes identificados:
 
 ```sql
 SELECT
-  f.city  AS cidade_loja,
-  c.state AS uf_cliente,
+  f.cidade  AS cidade_loja,
+  c.estado AS uf_cliente,
   count(*) AS vendas,
-  round(sum(t.totalPrice), 2) AS receita
-FROM samples.bakehouse.sales_transactions t
-JOIN samples.bakehouse.sales_franchises f ON t.franchiseID = f.franchiseID
-JOIN samples.bakehouse.sales_customers  c ON t.customerID  = c.customerID
-GROUP BY f.city, c.state
+  round(sum(t.valor_total), 2) AS receita
+FROM samples.padaria.vendas t
+JOIN samples.padaria.franquias f ON t.id_franquia = f.id_franquia
+JOIN samples.padaria.clientes  c ON t.id_cliente  = c.id_cliente
+GROUP BY f.cidade, c.estado
 ORDER BY receita DESC
 LIMIT 8
 ```
@@ -830,11 +832,11 @@ Muitas perguntas não precisam das colunas da outra tabela, só saber **se exist
 **Para que serve:** manter as linhas de A que **têm** pelo menos um par em B, sem trazer colunas de B e **sem duplicar** A, mesmo que haja vários pares.
 
 ```sql
-SELECT f.franchiseID, f.name
-FROM samples.bakehouse.sales_franchises f
-LEFT SEMI JOIN samples.bakehouse.media_customer_reviews r
-  ON f.franchiseID = r.franchiseID
-ORDER BY f.franchiseID
+SELECT f.id_franquia, f.nome
+FROM samples.padaria.franquias f
+LEFT SEMI JOIN samples.padaria.avaliacoes r
+  ON f.id_franquia = r.id_franquia
+ORDER BY f.id_franquia
 LIMIT 5
 ```
 
@@ -847,11 +849,11 @@ Com um JOIN comum, uma loja com 4 avaliações apareceria 4 vezes. O SEMI JOIN r
 **Para que serve:** o contrário: linhas de A que **não têm** par em B. É a forma mais clara de achar órfãos, pendências e registros novos.
 
 ```sql
-SELECT f.franchiseID, f.name
-FROM samples.bakehouse.sales_franchises f
-LEFT ANTI JOIN samples.bakehouse.media_customer_reviews r
-  ON f.franchiseID = r.franchiseID
-ORDER BY f.franchiseID
+SELECT f.id_franquia, f.nome
+FROM samples.padaria.franquias f
+LEFT ANTI JOIN samples.padaria.avaliacoes r
+  ON f.id_franquia = r.id_franquia
+ORDER BY f.id_franquia
 ```
 
 ## IN e EXISTS com subconsulta
@@ -861,23 +863,23 @@ O SQL padrão expressa o mesmo com subconsultas. Você vai encontrar os dois est
 ### `WHERE coluna IN (SELECT …)`
 
 ```sql
-SELECT customerID, first_name, city
-FROM samples.bakehouse.sales_customers
-WHERE customerID IN (
-  SELECT customerID FROM samples.bakehouse.sales_transactions WHERE totalPrice >= 300
+SELECT id_cliente, nome, cidade
+FROM samples.padaria.clientes
+WHERE id_cliente IN (
+  SELECT id_cliente FROM samples.padaria.vendas WHERE valor_total >= 300
 )
 ```
 
 ### `WHERE EXISTS (SELECT … correlacionado)`
 
-O `EXISTS` testa se a subconsulta devolve **alguma** linha. A subconsulta é **correlacionada**: usa uma coluna da consulta de fora (`c.customerID`).
+O `EXISTS` testa se a subconsulta devolve **alguma** linha. A subconsulta é **correlacionada**: usa uma coluna da consulta de fora (`c.id_cliente`).
 
 ```sql
-SELECT c.customerID, c.first_name, c.city
-FROM samples.bakehouse.sales_customers c
+SELECT c.id_cliente, c.nome, c.cidade
+FROM samples.padaria.clientes c
 WHERE EXISTS (
-  SELECT 1 FROM samples.bakehouse.sales_transactions t
-  WHERE t.customerID = c.customerID AND t.totalPrice >= 300
+  SELECT 1 FROM samples.padaria.vendas t
+  WHERE t.id_cliente = c.id_cliente AND t.valor_total >= 300
 )
 ```
 
@@ -889,10 +891,10 @@ Você viu no módulo 1 que `NOT IN` com um `NULL` na lista devolve zero linhas. 
 
 ```sql
 SELECT count(*) AS clientes_sem_compra_no_pix
-FROM samples.bakehouse.sales_customers c
+FROM samples.padaria.clientes c
 WHERE NOT EXISTS (
-  SELECT 1 FROM samples.bakehouse.sales_transactions t
-  WHERE t.customerID = c.customerID AND t.paymentMethod = 'pix'
+  SELECT 1 FROM samples.padaria.vendas t
+  WHERE t.id_cliente = c.id_cliente AND t.forma_pagamento = 'pix'
 )
 ```
 
@@ -901,9 +903,9 @@ WHERE NOT EXISTS (
 ## Na vida real
 
 - **Carga incremental**: "linhas da origem que ainda não estão no destino" é um ANTI JOIN pela chave. (O MERGE do módulo 6 faz isso e mais.)
-- **Qualidade de dados**: vendas cujo `customerID` não existe na tabela de clientes (integridade referencial) são um ANTI JOIN. O Delta não garante chave estrangeira, então essa checagem é sua.
+- **Qualidade de dados**: vendas cujo `id_cliente` não existe na tabela de clientes (integridade referencial) são um ANTI JOIN. O Delta não garante chave estrangeira, então essa checagem é sua.
 
-> **Pegadinha:** SEMI e ANTI só devolvem colunas da tabela **da esquerda**. `SELECT r.review FROM f LEFT SEMI JOIN r …` dá erro, porque `r` não está disponível depois do semi join.
+> **Pegadinha:** SEMI e ANTI só devolvem colunas da tabela **da esquerda**. `SELECT r.texto FROM f LEFT SEMI JOIN r …` dá erro, porque `r` não está disponível depois do semi join.
 
 # @lesson id=sql-3-3 mod=3 title="UNION, INTERSECT, EXCEPT e subconsultas"
 
@@ -914,9 +916,9 @@ JOIN junta tabelas **lado a lado** (mais colunas). As operações de conjunto em
 ### `UNION ALL` e `UNION`
 
 ```sql
-SELECT 'cliente' AS origem, city FROM samples.bakehouse.sales_customers
+SELECT 'cliente' AS origem, cidade FROM samples.padaria.clientes
 UNION ALL
-SELECT 'loja', city FROM samples.bakehouse.sales_franchises
+SELECT 'loja', cidade FROM samples.padaria.franquias
 LIMIT 5
 ```
 
@@ -934,16 +936,16 @@ SELECT 'a' AS x UNION SELECT 'a' UNION ALL SELECT 'a'
 
 ```sql
 -- cidades que têm loja E clientes
-SELECT city FROM samples.bakehouse.sales_franchises
+SELECT cidade FROM samples.padaria.franquias
 INTERSECT
-SELECT city FROM samples.bakehouse.sales_customers
+SELECT cidade FROM samples.padaria.clientes
 ```
 
 ```sql
 -- produtos vendidos no pix que nunca foram vendidos em dinheiro
-SELECT product FROM samples.bakehouse.sales_transactions WHERE paymentMethod = 'pix'
+SELECT produto FROM samples.padaria.vendas WHERE forma_pagamento = 'pix'
 EXCEPT
-SELECT product FROM samples.bakehouse.sales_transactions WHERE paymentMethod = 'dinheiro'
+SELECT produto FROM samples.padaria.vendas WHERE forma_pagamento = 'dinheiro'
 ```
 
 `EXCEPT` é ótimo para **testar** se duas consultas dão o mesmo resultado: `(A EXCEPT B)` e `(B EXCEPT A)` vazios significam que são iguais.
@@ -959,8 +961,8 @@ O resultado da subconsulta vira uma tabela temporária para a consulta de fora:
 ```sql
 SELECT faixa, count(*) AS vendas
 FROM (
-  SELECT CASE WHEN totalPrice >= 100 THEN 'alto' ELSE 'normal' END AS faixa
-  FROM samples.bakehouse.sales_transactions
+  SELECT CASE WHEN valor_total >= 100 THEN 'alto' ELSE 'normal' END AS faixa
+  FROM samples.padaria.vendas
 ) AS v
 GROUP BY faixa
 ```
@@ -971,10 +973,10 @@ Isso resolve o problema do apelido do módulo 1: o apelido `faixa`, criado dentr
 
 ```sql
 SELECT
-  product,
-  totalPrice,
-  round(totalPrice - (SELECT avg(totalPrice) FROM samples.bakehouse.sales_transactions), 2) AS acima_da_media
-FROM samples.bakehouse.sales_transactions
+  produto,
+  valor_total,
+  round(valor_total - (SELECT avg(valor_total) FROM samples.padaria.vendas), 2) AS acima_da_media
+FROM samples.padaria.vendas
 ORDER BY acima_da_media DESC
 LIMIT 3
 ```
@@ -986,18 +988,18 @@ Se a subconsulta escalar devolver mais de uma linha, a consulta falha.
 Referencia a consulta de fora e, conceitualmente, roda "para cada linha". Aqui: vendas acima da média **do próprio produto**.
 
 ```sql
-SELECT t.transactionID, t.product, t.totalPrice
-FROM samples.bakehouse.sales_transactions t
-WHERE t.totalPrice > (
-  SELECT avg(t2.totalPrice)
-  FROM samples.bakehouse.sales_transactions t2
-  WHERE t2.product = t.product
+SELECT t.id_transacao, t.produto, t.valor_total
+FROM samples.padaria.vendas t
+WHERE t.valor_total > (
+  SELECT avg(t2.valor_total)
+  FROM samples.padaria.vendas t2
+  WHERE t2.produto = t.produto
 )
-ORDER BY t.product
+ORDER BY t.produto
 LIMIT 5
 ```
 
-Funciona, mas fica difícil de ler e de otimizar quando cresce. O módulo 4 mostra o mesmo com CTE e com **função de janela** (`avg(totalPrice) OVER (PARTITION BY product)`), que é a forma que você vai usar no dia a dia.
+Funciona, mas fica difícil de ler e de otimizar quando cresce. O módulo 4 mostra o mesmo com CTE e com **função de janela** (`avg(valor_total) OVER (PARTITION BY produto)`), que é a forma que você vai usar no dia a dia.
 
 ## Na vida real
 
@@ -1024,15 +1026,15 @@ Compare com a subconsulta correlacionada do módulo anterior. Mesma pergunta (ve
 
 ```sql
 WITH media_produto AS (
-  SELECT product, avg(totalPrice) AS media
-  FROM samples.bakehouse.sales_transactions
-  GROUP BY product
+  SELECT produto, avg(valor_total) AS media
+  FROM samples.padaria.vendas
+  GROUP BY produto
 )
-SELECT t.transactionID, t.product, t.totalPrice, round(m.media, 2) AS media_do_produto
-FROM samples.bakehouse.sales_transactions t
-JOIN media_produto m ON t.product = m.product
-WHERE t.totalPrice > m.media
-ORDER BY t.product, t.totalPrice DESC
+SELECT t.id_transacao, t.produto, t.valor_total, round(m.media, 2) AS media_do_produto
+FROM samples.padaria.vendas t
+JOIN media_produto m ON t.produto = m.produto
+WHERE t.valor_total > m.media
+ORDER BY t.produto, t.valor_total DESC
 LIMIT 6
 ```
 
@@ -1043,26 +1045,26 @@ Separe por vírgula. Cada CTE pode usar as anteriores. Este é o formato de quas
 ```sql
 WITH
 vendas AS (                       -- 1. só o que interessa, já limpo
-  SELECT franchiseID, CAST(dateTime AS DATE) AS dia, totalPrice
-  FROM samples.bakehouse.sales_transactions
-  WHERE totalPrice IS NOT NULL
+  SELECT id_franquia, CAST(data_hora AS DATE) AS dia, valor_total
+  FROM samples.padaria.vendas
+  WHERE valor_total IS NOT NULL
 ),
 por_loja AS (                     -- 2. agrega
-  SELECT franchiseID, count(*) AS vendas, sum(totalPrice) AS receita
+  SELECT id_franquia, count(*) AS vendas, sum(valor_total) AS receita
   FROM vendas
-  GROUP BY franchiseID
+  GROUP BY id_franquia
 ),
 media_geral AS (                  -- 3. referência
   SELECT avg(receita) AS media FROM por_loja
 )
 SELECT                            -- 4. resultado final
-  f.name AS loja,
+  f.nome AS loja,
   p.vendas,
   round(p.receita, 2) AS receita,
   round(100 * (p.receita / m.media - 1), 1) AS pct_vs_media
 FROM por_loja p
 CROSS JOIN media_geral m
-JOIN samples.bakehouse.sales_franchises f ON f.franchiseID = p.franchiseID
+JOIN samples.padaria.franquias f ON f.id_franquia = p.id_franquia
 ORDER BY p.receita DESC
 LIMIT 5
 ```
@@ -1086,9 +1088,9 @@ Repare no `CROSS JOIN` com uma CTE de **uma linha só**: é o jeito simples de "
 
 ```sql
 CREATE OR REPLACE TEMP VIEW vendas_limpas AS
-SELECT transactionID, franchiseID, product, totalPrice, CAST(dateTime AS DATE) AS dia
-FROM samples.bakehouse.sales_transactions
-WHERE totalPrice > 0
+SELECT id_transacao, id_franquia, produto, valor_total, CAST(data_hora AS DATE) AS dia
+FROM samples.padaria.vendas
+WHERE valor_total > 0
 ```
 
 ```sql
@@ -1110,13 +1112,13 @@ Uma agregação com `GROUP BY` **colapsa** as linhas: de 400 vendas para 12 prod
 
 ```sql
 SELECT
-  transactionID,
-  product,
-  totalPrice,
-  round(avg(totalPrice) OVER (PARTITION BY product), 2) AS media_do_produto,
-  count(*) OVER (PARTITION BY product)                  AS vendas_do_produto
-FROM samples.bakehouse.sales_transactions
-ORDER BY product
+  id_transacao,
+  produto,
+  valor_total,
+  round(avg(valor_total) OVER (PARTITION BY produto), 2) AS media_do_produto,
+  count(*) OVER (PARTITION BY produto)                  AS vendas_do_produto
+FROM samples.padaria.vendas
+ORDER BY produto
 LIMIT 6
 ```
 
@@ -1130,13 +1132,13 @@ A sintaxe: `função(...) OVER (PARTITION BY … ORDER BY … frame)`.
 
 ```sql
 SELECT
-  product,
-  totalPrice,
-  row_number() OVER (ORDER BY totalPrice DESC) AS row_number,
-  rank()       OVER (ORDER BY totalPrice DESC) AS rank,
-  dense_rank() OVER (ORDER BY totalPrice DESC) AS dense_rank
-FROM samples.bakehouse.sales_transactions
-ORDER BY totalPrice DESC
+  produto,
+  valor_total,
+  row_number() OVER (ORDER BY valor_total DESC) AS row_number,
+  rank()       OVER (ORDER BY valor_total DESC) AS rank,
+  dense_rank() OVER (ORDER BY valor_total DESC) AS dense_rank
+FROM samples.padaria.vendas
+ORDER BY valor_total DESC
 LIMIT 6
 ```
 
@@ -1154,13 +1156,13 @@ A pergunta clássica: as 2 maiores vendas **de cada produto**. Numere dentro de 
 
 ```sql
 WITH numeradas AS (
-  SELECT product, transactionID, totalPrice,
-         row_number() OVER (PARTITION BY product ORDER BY totalPrice DESC) AS posicao
-  FROM samples.bakehouse.sales_transactions
+  SELECT produto, id_transacao, valor_total,
+         row_number() OVER (PARTITION BY produto ORDER BY valor_total DESC) AS posicao
+  FROM samples.padaria.vendas
 )
 SELECT * FROM numeradas
 WHERE posicao <= 2
-ORDER BY product, posicao
+ORDER BY produto, posicao
 LIMIT 8
 ```
 
@@ -1171,10 +1173,10 @@ Por que a CTE? Porque funções de janela são calculadas na fase do SELECT, **d
 O Databricks tem uma cláusula feita para isso. O `QUALIFY` filtra **depois** que as janelas foram calculadas, e dispensa a CTE:
 
 ```sql
-SELECT product, transactionID, totalPrice
-FROM samples.bakehouse.sales_transactions
-QUALIFY row_number() OVER (PARTITION BY product ORDER BY totalPrice DESC) = 1
-ORDER BY totalPrice DESC
+SELECT produto, id_transacao, valor_total
+FROM samples.padaria.vendas
+QUALIFY row_number() OVER (PARTITION BY produto ORDER BY valor_total DESC) = 1
+ORDER BY valor_total DESC
 ```
 
 ## Deduplicação: o uso número 1 em engenharia de dados
@@ -1218,8 +1220,8 @@ Use `row_number()` (e não `rank`) para garantir **exatamente uma** linha por ch
 
 ```sql
 WITH mensal AS (
-  SELECT date_trunc('MONTH', dateTime) AS mes, round(sum(totalPrice), 2) AS receita
-  FROM samples.bakehouse.sales_transactions
+  SELECT date_trunc('MONTH', data_hora) AS mes, round(sum(valor_total), 2) AS receita
+  FROM samples.padaria.vendas
   GROUP BY 1
 )
 SELECT
@@ -1237,13 +1239,13 @@ Tempo entre compras do mesmo cliente:
 
 ```sql
 SELECT
-  customerID,
-  dateTime,
-  lag(dateTime) OVER (PARTITION BY customerID ORDER BY dateTime) AS compra_anterior,
-  datediff(dateTime, lag(dateTime) OVER (PARTITION BY customerID ORDER BY dateTime)) AS dias_desde_anterior
-FROM samples.bakehouse.sales_transactions
-WHERE customerID IN (1, 2)
-ORDER BY customerID, dateTime
+  id_cliente,
+  data_hora,
+  lag(data_hora) OVER (PARTITION BY id_cliente ORDER BY data_hora) AS compra_anterior,
+  datediff(data_hora, lag(data_hora) OVER (PARTITION BY id_cliente ORDER BY data_hora)) AS dias_desde_anterior
+FROM samples.padaria.vendas
+WHERE id_cliente IN (1, 2)
+ORDER BY id_cliente, data_hora
 LIMIT 8
 ```
 
@@ -1253,8 +1255,8 @@ Quando você põe `ORDER BY` numa janela de agregação, ela passa a ser **acumu
 
 ```sql
 WITH diario AS (
-  SELECT CAST(dateTime AS DATE) AS dia, sum(totalPrice) AS receita
-  FROM samples.bakehouse.sales_transactions
+  SELECT CAST(data_hora AS DATE) AS dia, sum(valor_total) AS receita
+  FROM samples.padaria.vendas
   GROUP BY 1
 )
 SELECT
@@ -1284,8 +1286,8 @@ Média móvel de 7 dias (a linha atual e as 6 anteriores), que suaviza o ruído 
 
 ```sql
 WITH diario AS (
-  SELECT CAST(dateTime AS DATE) AS dia, sum(totalPrice) AS receita
-  FROM samples.bakehouse.sales_transactions
+  SELECT CAST(data_hora AS DATE) AS dia, sum(valor_total) AS receita
+  FROM samples.padaria.vendas
   GROUP BY 1
 )
 SELECT
@@ -1307,16 +1309,16 @@ Janela sem PARTITION BY e sem ORDER BY = o total da tabela. Isso dá participaç
 
 ```sql
 SELECT
-  product,
-  round(sum(totalPrice), 2) AS receita,
-  round(100 * sum(totalPrice) / sum(sum(totalPrice)) OVER (), 1) AS pct_do_total
-FROM samples.bakehouse.sales_transactions
-GROUP BY product
+  produto,
+  round(sum(valor_total), 2) AS receita,
+  round(100 * sum(valor_total) / sum(sum(valor_total)) OVER (), 1) AS pct_do_total
+FROM samples.padaria.vendas
+GROUP BY produto
 ORDER BY receita DESC
 LIMIT 5
 ```
 
-O `sum(sum(totalPrice)) OVER ()` parece estranho: o `sum` de dentro é a agregação do GROUP BY; o de fora é a janela somando os resultados de todos os grupos.
+O `sum(sum(valor_total)) OVER ()` parece estranho: o `sum` de dentro é a agregação do GROUP BY; o de fora é a janela somando os resultados de todos os grupos.
 
 ## Juntando as peças
 
@@ -1324,20 +1326,20 @@ Painel mensal por loja: receita, posição no mês, variação contra o mês ant
 
 ```sql
 WITH mensal AS (
-  SELECT franchiseID, date_trunc('MONTH', dateTime) AS mes, sum(totalPrice) AS receita
-  FROM samples.bakehouse.sales_transactions
+  SELECT id_franquia, date_trunc('MONTH', data_hora) AS mes, sum(valor_total) AS receita
+  FROM samples.padaria.vendas
   GROUP BY ALL
 )
 SELECT
-  franchiseID,
+  id_franquia,
   mes,
   round(receita, 2) AS receita,
   dense_rank() OVER (PARTITION BY mes ORDER BY receita DESC) AS posicao_no_mes,
-  round(receita - lag(receita) OVER (PARTITION BY franchiseID ORDER BY mes), 2) AS dif_mes_anterior,
-  round(sum(receita) OVER (PARTITION BY franchiseID ORDER BY mes), 2) AS acumulado
+  round(receita - lag(receita) OVER (PARTITION BY id_franquia ORDER BY mes), 2) AS dif_mes_anterior,
+  round(sum(receita) OVER (PARTITION BY id_franquia ORDER BY mes), 2) AS acumulado
 FROM mensal
-WHERE franchiseID IN (1, 2)
-ORDER BY franchiseID, mes
+WHERE id_franquia IN (1, 2)
+ORDER BY id_franquia, mes
 ```
 
 ## Na vida real
@@ -1345,7 +1347,7 @@ ORDER BY franchiseID, mes
 - Métricas de produto (retenção, churn, tempo até a segunda compra) são quase todas `lag`/`lead` e acumulados.
 - **SCD tipo 2** (histórico de versões de um cadastro) usa `lead(data_inicio) OVER (PARTITION BY chave ORDER BY data_inicio)` para calcular a data de fim de cada versão.
 
-> **Pegadinha:** `lag` olha a linha anterior **na ordem da janela**, não na ordem do resultado. Se você esquecer o `PARTITION BY customerID`, o "anterior" do primeiro registro de um cliente é o último registro do cliente anterior.
+> **Pegadinha:** `lag` olha a linha anterior **na ordem da janela**, não na ordem do resultado. Se você esquecer o `PARTITION BY id_cliente`, o "anterior" do primeiro registro de um cliente é o último registro do cliente anterior.
 
 # @module n=5 title="Datas, textos e tipos complexos" goal="Funções de data e hora, strings e regex, ARRAY, STRUCT, MAP, JSON e funções de ordem superior."
 
@@ -1365,16 +1367,16 @@ Literais: `DATE'2025-01-31'` e `TIMESTAMP'2025-01-31 08:30:00'`.
 
 ```sql
 SELECT
-  dateTime,
-  CAST(dateTime AS DATE)        AS dia,
-  year(dateTime)                AS ano,
-  month(dateTime)               AS mes,
-  dayofweek(dateTime)           AS dia_semana_num,
-  date_format(dateTime, 'EEEE') AS dia_semana,
-  hour(dateTime)                AS hora,
-  quarter(dateTime)             AS trimestre,
-  extract(YEAR FROM dateTime)   AS ano_extract
-FROM samples.bakehouse.sales_transactions
+  data_hora,
+  CAST(data_hora AS DATE)        AS dia,
+  year(data_hora)                AS ano,
+  month(data_hora)               AS mes,
+  dayofweek(data_hora)           AS dia_semana_num,
+  date_format(data_hora, 'EEEE') AS dia_semana,
+  hour(data_hora)                AS hora,
+  quarter(data_hora)             AS trimestre,
+  extract(YEAR FROM data_hora)   AS ano_extract
+FROM samples.padaria.vendas
 LIMIT 3
 ```
 
@@ -1415,9 +1417,9 @@ Repare: `add_months('2025-01-31', 1)` dá **28 de fevereiro**, não 31 nem 3 de 
 
 ```sql
 SELECT
-  date_trunc('WEEK', dateTime) AS semana,
+  date_trunc('WEEK', data_hora) AS semana,
   count(*) AS vendas
-FROM samples.bakehouse.sales_transactions
+FROM samples.padaria.vendas
 GROUP BY 1
 ORDER BY 1
 LIMIT 4
@@ -1434,8 +1436,8 @@ WITH calendario AS (
   SELECT explode(sequence(DATE'2025-01-01', DATE'2025-01-10')) AS dia
 ),
 vendas AS (
-  SELECT CAST(dateTime AS DATE) AS dia, count(*) AS n
-  FROM samples.bakehouse.sales_transactions
+  SELECT CAST(data_hora AS DATE) AS dia, count(*) AS n
+  FROM samples.padaria.vendas
   GROUP BY 1
 )
 SELECT c.dia, coalesce(v.n, 0) AS vendas
@@ -1449,7 +1451,7 @@ ORDER BY c.dia
 - Guarde datas como `DATE`/`TIMESTAMP`, nunca como texto. Texto `'09/03/2025'` não ordena, não filtra por intervalo e não particiona direito.
 - Defina o fuso da sessão no início dos notebooks que geram relatórios (`SET TIME ZONE 'America/Sao_Paulo'`) para que "o dia" seja o dia do negócio, e não o dia em UTC.
 
-> **Pegadinha:** `CAST(dateTime AS DATE)` pega o dia **no fuso da sessão**. Uma venda às 23h em São Paulo é dia seguinte em UTC. Se o relatório "perdeu" vendas da noite, desconfie do fuso.
+> **Pegadinha:** `CAST(data_hora AS DATE)` pega o dia **no fuso da sessão**. Uma venda às 23h em São Paulo é dia seguinte em UTC. Se o relatório "perdeu" vendas da noite, desconfie do fuso.
 
 # @lesson id=sql-5-2 mod=5 title="Textos e expressões regulares"
 
@@ -1457,16 +1459,16 @@ ORDER BY c.dia
 
 ```sql
 SELECT
-  concat_ws(' ', first_name, last_name)           AS nome_completo,
-  upper(city)                                     AS cidade_maiuscula,
+  concat_ws(' ', nome, sobrenome)           AS nome_completo,
+  upper(cidade)                                     AS cidade_maiuscula,
   initcap(lower('ANA MARIA'))                     AS capitalizado,
-  length(first_name)                              AS tamanho,
-  substring(email_address, 1, 5)                  AS primeiros_5,
-  split_part(email_address, '@', 2)               AS dominio,
-  lpad(CAST(customerID AS STRING), 6, '0')        AS codigo,
-  replace(city, ' ', '_')                         AS sem_espaco,
-  instr(email_address, '@')                       AS posicao_arroba
-FROM samples.bakehouse.sales_customers
+  length(nome)                              AS tamanho,
+  substring(email, 1, 5)                  AS primeiros_5,
+  split_part(email, '@', 2)               AS dominio,
+  lpad(CAST(id_cliente AS STRING), 6, '0')        AS codigo,
+  replace(cidade, ' ', '_')                         AS sem_espaco,
+  instr(email, '@')                       AS posicao_arroba
+FROM samples.padaria.clientes
 LIMIT 3
 ```
 
@@ -1514,8 +1516,8 @@ SELECT
 ### `RLIKE` / `regexp_like`: testar
 
 ```sql
-SELECT email_address, email_address RLIKE '^[^@]+@[^@]+\\.[a-z]+$' AS email_valido
-FROM samples.bakehouse.sales_customers
+SELECT email, email RLIKE '^[^@]+@[^@]+\\.[a-z]+$' AS email_valido
+FROM samples.padaria.clientes
 LIMIT 3
 ```
 
@@ -1527,9 +1529,9 @@ Para chaves técnicas ou para não expor dado pessoal, use hash:
 
 ```sql
 SELECT
-  email_address,
-  sha2(lower(trim(email_address)), 256) AS email_hash
-FROM samples.bakehouse.sales_customers
+  email,
+  sha2(lower(trim(email)), 256) AS email_hash
+FROM samples.padaria.clientes
 LIMIT 2
 ```
 
@@ -1583,9 +1585,9 @@ SELECT
 Arrays aparecem muito como resultado de agregação:
 
 ```sql
-SELECT customerID, collect_set(product) AS produtos, size(collect_set(product)) AS qtd_produtos
-FROM samples.bakehouse.sales_transactions
-GROUP BY customerID
+SELECT id_cliente, collect_set(produto) AS produtos, size(collect_set(produto)) AS qtd_produtos
+FROM samples.padaria.vendas
+GROUP BY id_cliente
 ORDER BY qtd_produtos DESC
 LIMIT 3
 ```
@@ -1605,10 +1607,10 @@ Se o array estiver vazio ou nulo, `explode` **some com a linha**. `explode_outer
 ```sql
 CREATE OR REPLACE TABLE main.default.clientes_struct AS
 SELECT
-  customerID,
-  named_struct('cidade', city, 'uf', state) AS endereco,
-  array(first_name, last_name)              AS nomes
-FROM samples.bakehouse.sales_customers
+  id_cliente,
+  named_struct('cidade', cidade, 'uf', estado) AS endereco,
+  array(nome, sobrenome)              AS nomes
+FROM samples.padaria.clientes
 ```
 
 ```sql
@@ -1618,7 +1620,7 @@ DESCRIBE main.default.clientes_struct
 Acesse campos com ponto:
 
 ```sql
-SELECT customerID, endereco.cidade, endereco.uf, nomes[0] AS primeiro_nome
+SELECT id_cliente, endereco.cidade, endereco.uf, nomes[0] AS primeiro_nome
 FROM main.default.clientes_struct
 WHERE endereco.uf = 'PE'
 ```
@@ -1754,8 +1756,8 @@ COMMENT 'Catálogo de produtos da padaria'
 
 ```sql
 CREATE OR REPLACE TABLE main.curso_sql.receita_diaria AS
-SELECT CAST(dateTime AS DATE) AS dia, franchiseID, round(sum(totalPrice), 2) AS receita, count(*) AS vendas
-FROM samples.bakehouse.sales_transactions
+SELECT CAST(data_hora AS DATE) AS dia, id_franquia, round(sum(valor_total), 2) AS receita, count(*) AS vendas
+FROM samples.padaria.vendas
 GROUP BY ALL
 ```
 
@@ -1763,7 +1765,7 @@ GROUP BY ALL
 DESCRIBE main.curso_sql.receita_diaria
 ```
 
-Para mudar um tipo no CTAS, faça `CAST` na consulta: `CAST(sum(totalPrice) AS DECIMAL(18,2)) AS receita`.
+Para mudar um tipo no CTAS, faça `CAST` na consulta: `CAST(sum(valor_total) AS DECIMAL(18,2)) AS receita`.
 
 ## Colunas de identidade
 
@@ -1975,8 +1977,8 @@ RETURN CASE WHEN valor >= 150 THEN 'alto' WHEN valor >= 50 THEN 'médio' ELSE 'b
 ```
 
 ```sql
-SELECT main.curso_sql.faixa_ticket(totalPrice) AS faixa, count(*) AS vendas
-FROM samples.bakehouse.sales_transactions
+SELECT main.curso_sql.faixa_ticket(valor_total) AS faixa, count(*) AS vendas
+FROM samples.padaria.vendas
 GROUP BY 1
 ORDER BY 1
 ```
@@ -2006,10 +2008,10 @@ Consultas reutilizáveis recebem valores de fora com **marcadores nomeados** `:n
 ```python
 resultado = spark.sql(
     """
-    SELECT product, count(*) AS vendas
-    FROM samples.bakehouse.sales_transactions
-    WHERE paymentMethod = :pagamento AND totalPrice >= :minimo
-    GROUP BY product
+    SELECT produto, count(*) AS vendas
+    FROM samples.padaria.vendas
+    WHERE forma_pagamento = :pagamento AND valor_total >= :minimo
+    GROUP BY produto
     ORDER BY vendas DESC
     """,
     args={"pagamento": "pix", "minimo": 50},
@@ -2022,7 +2024,7 @@ Parâmetros são **seguros**: o valor nunca vira parte do texto SQL, então não
 Para nomes de tabela variáveis, use `IDENTIFIER(:tabela)`:
 
 ```sql norun
-SELECT count(*) FROM IDENTIFIER(:catalogo || '.bakehouse.sales_transactions')
+SELECT count(*) FROM IDENTIFIER(:catalogo || '.padaria.vendas')
 ```
 
 ## Variáveis de sessão
@@ -2032,7 +2034,7 @@ O Databricks SQL tem variáveis, úteis em scripts:
 ```sql norun
 DECLARE OR REPLACE VARIABLE data_corte DATE DEFAULT DATE'2025-03-01';
 SET VAR data_corte = DATE'2025-04-01';
-SELECT count(*) FROM samples.bakehouse.sales_transactions WHERE dateTime >= data_corte;
+SELECT count(*) FROM samples.padaria.vendas WHERE data_hora >= data_corte;
 ```
 
 E, no Databricks Runtime 16.3+ e nos SQL warehouses, há **SQL scripting** (blocos `BEGIN … END` com `IF`, `WHILE` e `FOR`), para lógica procedural sem sair do SQL.
@@ -2065,10 +2067,10 @@ Quando você roda uma consulta, o Spark:
 
 ```sql
 EXPLAIN
-SELECT product, sum(totalPrice) AS receita
-FROM samples.bakehouse.sales_transactions
-WHERE paymentMethod = 'pix'
-GROUP BY product
+SELECT produto, sum(valor_total) AS receita
+FROM samples.padaria.vendas
+WHERE forma_pagamento = 'pix'
+GROUP BY produto
 ```
 
 O que procurar:
@@ -2094,10 +2096,10 @@ Menos shuffle, consulta mais rápida. Filtrar e selecionar colunas **antes** des
 
 ```sql
 EXPLAIN
-SELECT f.city, sum(t.totalPrice) AS receita
-FROM samples.bakehouse.sales_transactions t
-JOIN samples.bakehouse.sales_franchises f ON t.franchiseID = f.franchiseID
-GROUP BY f.city
+SELECT f.cidade, sum(t.valor_total) AS receita
+FROM samples.padaria.vendas t
+JOIN samples.padaria.franquias f ON t.id_franquia = f.id_franquia
+GROUP BY f.cidade
 ```
 
 - **Broadcast hash join**: se um lado é pequeno (abaixo de `spark.sql.autoBroadcastJoinThreshold`, 10 MB por padrão, e o AQE pode subir isso em tempo de execução), ele é copiado inteiro para cada máquina e o lado grande não se move. É o join mais barato. Fato × dimensão quase sempre vira broadcast.
@@ -2106,10 +2108,10 @@ GROUP BY f.city
 Você pode forçar o broadcast com uma *hint*, quando sabe que o lado é pequeno e o Spark não sabe (por exemplo, depois de um filtro forte):
 
 ```sql
-SELECT /*+ BROADCAST(f) */ f.city, count(*) AS vendas
-FROM samples.bakehouse.sales_transactions t
-JOIN samples.bakehouse.sales_franchises f ON t.franchiseID = f.franchiseID
-GROUP BY f.city
+SELECT /*+ BROADCAST(f) */ f.cidade, count(*) AS vendas
+FROM samples.padaria.vendas t
+JOIN samples.padaria.franquias f ON t.id_franquia = f.id_franquia
+GROUP BY f.cidade
 ORDER BY vendas DESC
 LIMIT 3
 ```
@@ -2118,7 +2120,7 @@ Cuidado: forçar broadcast de algo grande estoura a memória do driver e dos exe
 
 ## Skew: quando uma chave domina
 
-Se 80% das vendas são de uma loja, o shuffle por `franchiseID` manda 80% dos dados para **uma** tarefa. As outras terminam em segundos e o job espera a lenta. Na Spark UI isso aparece como uma tarefa com duração muito maior que a mediana. O AQE trata skew em joins automaticamente (`spark.sql.adaptive.skewJoin.enabled`), dividindo a partição gigante. Em agregações, uma técnica manual é agregar em duas etapas com uma chave auxiliar ("salting").
+Se 80% das vendas são de uma loja, o shuffle por `id_franquia` manda 80% dos dados para **uma** tarefa. As outras terminam em segundos e o job espera a lenta. Na Spark UI isso aparece como uma tarefa com duração muito maior que a mediana. O AQE trata skew em joins automaticamente (`spark.sql.adaptive.skewJoin.enabled`), dividindo a partição gigante. Em agregações, uma técnica manual é agregar em duas etapas com uma chave auxiliar ("salting").
 
 ## Na vida real
 
@@ -2146,8 +2148,8 @@ Para cada arquivo, o Delta guarda no log as estatísticas das primeiras colunas 
 ```sql
 CREATE OR REPLACE TABLE main.curso_sql.vendas_cluster
 CLUSTER BY (dia)
-AS SELECT CAST(dateTime AS DATE) AS dia, franchiseID, product, totalPrice
-FROM samples.bakehouse.sales_transactions
+AS SELECT CAST(data_hora AS DATE) AS dia, id_franquia, produto, valor_total
+FROM samples.padaria.vendas
 ```
 
 ```sql

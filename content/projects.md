@@ -566,12 +566,12 @@ Você herdou a célula abaixo, que deveria gerar `main.default.p3_top_franquias`
 ```python
 from pyspark.sql import functions as F
 
-vendas = spark.table("samples.bakehouse.sales_transactions")
-franquias = spark.table("samples.bakehouse.sales_franchises")
+vendas = spark.table("samples.padaria.vendas")
+franquias = spark.table("samples.padaria.franquias")
 
-top = (vendas.join(franquias, "franchiseID")
-    .groupBy("nome")
-    .agg(F.sum("totalPrice").alias("receita"))
+top = (vendas.join(franquias, "id_franquia")
+    .groupBy("nome_franquia")
+    .agg(F.sum("valor_total").alias("receita"))
     .orderBy(F.desc("receita"))
     .limit(5))
 
@@ -583,12 +583,12 @@ O primeiro erro é `UNRESOLVED_COLUMN`: veja a sugestão de nomes na mensagem (u
 ```python
 from pyspark.sql import functions as F
 
-vendas = spark.table("samples.bakehouse.sales_transactions")
-franquias = spark.table("samples.bakehouse.sales_franchises")
+vendas = spark.table("samples.padaria.vendas")
+franquias = spark.table("samples.padaria.franquias")
 
-top = (vendas.join(franquias, "franchiseID")
-    .groupBy("name")
-    .agg(F.sum("totalPrice").alias("receita"))
+top = (vendas.join(franquias, "id_franquia")
+    .groupBy("nome")
+    .agg(F.sum("valor_total").alias("receita"))
     .orderBy(F.desc("receita"))
     .limit(5))
 

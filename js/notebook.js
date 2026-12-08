@@ -10,7 +10,7 @@ A.defaultState = () => ({
     bemvindo: { name: 'Bem-vindo', lang: 'python', cells: [
       C('md', '%md\n# Bem-vindo ao Lakehouse Lab\nTudo aqui roda **no seu aparelho**: Python 3.12 com uma simulação de PySpark, Delta Lake e Unity Catalog. Toque em ▶ para rodar uma célula.'),
       C('python', 'display(dbutils.fs.ls("/Volumes/main/default/raw"))'),
-      C('sql', 'SELECT product, count(*) AS vendas, round(sum(totalPrice), 2) AS receita\nFROM samples.bakehouse.sales_transactions\nGROUP BY product\nORDER BY receita DESC'),
+      C('sql', 'SELECT produto, count(*) AS vendas, round(sum(valor_total), 2) AS receita\nFROM samples.padaria.vendas\nGROUP BY produto\nORDER BY receita DESC'),
       C('python', 'from pyspark.sql import functions as F\n\ndf = spark.read.json("/Volumes/main/default/raw/pedidos")\ndf.printSchema()\ndisplay(df.groupBy("canal").agg(F.count("*").alias("pedidos"), F.round(F.sum("valor_total"), 2).alias("total")))'),
       C('python', '# Simula a chegada de um arquivo novo no volume (só existe no simulador)\nlab.help()'),
     ] },

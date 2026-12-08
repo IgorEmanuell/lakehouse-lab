@@ -122,23 +122,23 @@ def build_catalog(spark):
     sql = spark.sql
     sql("CREATE CATALOG IF NOT EXISTS main COMMENT 'Catálogo principal do workspace'")
     sql("CREATE CATALOG IF NOT EXISTS samples COMMENT 'Dados de exemplo (somente leitura)'")
-    sql("CREATE SCHEMA IF NOT EXISTS samples.bakehouse")
+    sql("CREATE SCHEMA IF NOT EXISTS samples.padaria")
     sql("CREATE SCHEMA IF NOT EXISTS samples.nyctaxi")
     sql("CREATE VOLUME IF NOT EXISTS main.default.raw COMMENT 'Arquivos brutos para ingestão'")
     rnd = random.Random(7)
     fr = [(i, f"Padaria {['Aurora', 'Bom Grão', 'Trigo Dourado', 'Fermento', 'Massa Mãe'][i % 5]} {CIDADES[i % 10][0]}", CIDADES[i % 10][0], CIDADES[i % 10][1], "Brasil", 10 + i % 7) for i in range(1, 21)]
-    spark.createDataFrame(fr, "franchiseID INT, name STRING, city STRING, state STRING, country STRING, size INT").write.saveAsTable("samples.bakehouse.sales_franchises")
+    spark.createDataFrame(fr, "id_franquia INT, nome STRING, cidade STRING, estado STRING, pais STRING, porte INT").write.saveAsTable("samples.padaria.franquias")
     cu = [(i, NOMES[i % 25], SOBRENOMES[i % 10], f"{NOMES[i % 25].lower()}{i}@email.com", CIDADES[i % 10][0], CIDADES[i % 10][1], ["M", "F"][i % 2]) for i in range(1, 61)]
-    spark.createDataFrame(cu, "customerID INT, first_name STRING, last_name STRING, email_address STRING, city STRING, state STRING, gender STRING").write.saveAsTable("samples.bakehouse.sales_customers")
+    spark.createDataFrame(cu, "id_cliente INT, nome STRING, sobrenome STRING, email STRING, cidade STRING, estado STRING, genero STRING").write.saveAsTable("samples.padaria.clientes")
     tx = []
     for i in range(1, 401):
         p = PRODUTOS[rnd.randint(0, 11)]
         q = rnd.randint(1, 6)
         dt = datetime.datetime(2025, 1, 1) + datetime.timedelta(hours=rnd.randint(0, 24 * 120))
         tx.append((i, rnd.randint(1, 60), rnd.randint(1, 20), dt, p[1], q, p[3], round(q * p[3], 2), rnd.choice(["pix", "cartao", "dinheiro"])))
-    spark.createDataFrame(tx, "transactionID BIGINT, customerID INT, franchiseID INT, dateTime TIMESTAMP, product STRING, quantity INT, unitPrice DOUBLE, totalPrice DOUBLE, paymentMethod STRING").write.saveAsTable("samples.bakehouse.sales_transactions")
+    spark.createDataFrame(tx, "id_transacao BIGINT, id_cliente INT, id_franquia INT, data_hora TIMESTAMP, produto STRING, quantidade INT, preco_unitario DOUBLE, valor_total DOUBLE, forma_pagamento STRING").write.saveAsTable("samples.padaria.vendas")
     rv = [(i, rnd.randint(1, 20), ["Ótimo pão, chegou quentinho!", "Demorou muito o atendimento.", "Croissant perfeito.", "Preço alto mas vale.", "Voltarei sempre!"][i % 5], datetime.date(2025, 2, 1 + i % 27)) for i in range(1, 41)]
-    spark.createDataFrame(rv, "review_id INT, franchiseID INT, review STRING, review_date DATE").write.saveAsTable("samples.bakehouse.media_customer_reviews")
+    spark.createDataFrame(rv, "id_avaliacao INT, id_franquia INT, texto STRING, data_avaliacao DATE").write.saveAsTable("samples.padaria.avaliacoes")
     trips = []
     for i in range(500):
         pu = datetime.datetime(2016, 2, 1) + datetime.timedelta(minutes=rnd.randint(0, 60 * 24 * 28))

@@ -2,7 +2,7 @@
 
 PySpark é a API Python do Apache Spark, o motor que o Databricks usa para processar dados em paralelo, de megabytes a petabytes. Este curso vai do primeiro DataFrame até streaming, desempenho e testes, sempre explicando **o que o Spark faz por dentro**: é isso que diferencia quem escreve PySpark que funciona de quem escreve PySpark que escala.
 
-Os exemplos usam as tabelas da padaria em `samples.bakehouse` e arquivos em `/Volumes/main/default/raw`. As células de uma mesma lição compartilham variáveis, então rode na ordem.
+Os exemplos usam as tabelas da padaria em `samples.padaria` e arquivos em `/Volumes/main/default/raw`. As células de uma mesma lição compartilham variáveis, então rode na ordem.
 
 # @lesson id=py-1-1 mod=1 title="Como o Spark funciona: driver, executores, partições e avaliação preguiçosa"
 
@@ -20,7 +20,7 @@ No Databricks, o `spark` (a **SparkSession**) já vem pronto em todo notebook. C
 
 ```python
 print(spark.version)
-df = spark.table("samples.bakehouse.sales_transactions")
+df = spark.table("samples.padaria.vendas")
 print(type(df))
 print("partições:", df.rdd.getNumPartitions())
 ```
@@ -37,8 +37,8 @@ Esse é o conceito mais importante do curso.
 ```python
 from pyspark.sql import functions as F
 
-caras = df.filter(F.col("totalPrice") > 100)          # transformação: instantânea
-resumo = caras.groupBy("product").count()             # transformação: instantânea
+caras = df.filter(F.col("valor_total") > 100)          # transformação: instantânea
+resumo = caras.groupBy("produto").count()             # transformação: instantânea
 print("até aqui, nenhum dado foi lido")
 resumo.show(5)                                        # ação: agora tudo roda
 ```
@@ -67,9 +67,9 @@ Na Spark UI (no Databricks, no menu do cluster ou no link que aparece embaixo da
 Como cada ação reexecuta o plano desde a leitura, isto lê a tabela **três vezes**:
 
 ```python
-caras = df.filter(F.col("totalPrice") > 100)
+caras = df.filter(F.col("valor_total") > 100)
 print(caras.count())
-print(caras.select("product").distinct().count())
+print(caras.select("produto").distinct().count())
 caras.show(2)
 ```
 
@@ -91,8 +91,8 @@ Uma tabela distribuída: linhas, colunas com nome e um **schema** (o tipo de cad
 ## A partir de uma tabela ou de SQL
 
 ```python
-vendas = spark.table("samples.bakehouse.sales_transactions")
-lojas = spark.sql("SELECT franchiseID, name, city FROM samples.bakehouse.sales_franchises")
+vendas = spark.table("samples.padaria.vendas")
+lojas = spark.sql("SELECT id_franquia, nome, cidade FROM samples.padaria.franquias")
 vendas.printSchema()
 ```
 
@@ -162,8 +162,8 @@ display(vendas.limit(5))        # Databricks: tabela interativa
 ```python
 linha = vendas.first()
 print(linha)
-print(linha["product"], linha.totalPrice)
-print(linha.asDict()["paymentMethod"])
+print(linha["produto"], linha.valor_total)
+print(linha.asDict()["forma_pagamento"])
 ```
 
 ## Na vida real
@@ -179,7 +179,7 @@ Quase tudo em PySpark é construir **expressões de coluna**: objetos que descre
 
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 ```
 
 Convenção: importe o módulo como `F`. Ele tem centenas de funções, e várias têm nomes iguais a funções do Python (`sum`, `max`, `round`, `filter`). Com `F.` você nunca chama a errada.
@@ -193,9 +193,9 @@ Convenção: importe o módulo como `F`. Ele tem centenas de funções, e vária
 **Como funciona:** não lê nada; é só uma referência que o Spark resolve contra o schema do DataFrame onde for usada.
 
 ```python
-c = F.col("totalPrice")
+c = F.col("valor_total")
 print(c)                       # é uma expressão, não um valor
-vendas.select("product", c, vendas.quantity, vendas["unitPrice"]).show(3)
+vendas.select("produto", c, vendas.quantidade, vendas["preco_unitario"]).show(3)
 ```
 
 Quatro jeitos de apontar uma coluna: `"nome"` (string), `F.col("nome")`, `df.nome` e `df["nome"]`. Prefira `F.col`: funciona em qualquer DataFrame (não depende da variável `df`) e com nomes que têm espaço ou ponto.
@@ -206,16 +206,16 @@ Colunas aceitam operadores aritméticos e de comparação, e o resultado é outr
 
 ```python
 vendas.select(
-    "product",
-    (F.col("quantity") * F.col("unitPrice")).alias("bruto"),
-    (F.col("totalPrice") > 100).alias("venda_alta"),
+    "produto",
+    (F.col("quantidade") * F.col("preco_unitario")).alias("bruto"),
+    (F.col("valor_total") > 100).alias("venda_alta"),
 ).show(4)
 ```
 
 Para combinar condições, use `&` (e), `|` (ou) e `~` (não), **sempre com parênteses** em volta de cada condição. `and`, `or` e `not` do Python não funcionam com colunas.
 
 ```python
-vendas.filter((F.col("paymentMethod") == "pix") & ~(F.col("quantity") < 5)).select("product", "quantity").show(3)
+vendas.filter((F.col("forma_pagamento") == "pix") & ~(F.col("quantidade") < 5)).select("produto", "quantidade").show(3)
 ```
 
 Sem os parênteses, `F.col("a") == 1 & F.col("b") == 2` é lido pelo Python como `F.col("a") == (1 & F.col("b")) == 2`, e dá erro.
@@ -223,7 +223,7 @@ Sem os parênteses, `F.col("a") == 1 & F.col("b") == 2` é lido pelo Python como
 ## Valores constantes: `F.lit`
 
 ```python
-vendas.select("product", F.lit("padaria").alias("origem"), F.lit(1).alias("um")).show(2)
+vendas.select("produto", F.lit("padaria").alias("origem"), F.lit(1).alias("um")).show(2)
 ```
 
 Quando você soma uma coluna com um número (`F.col("x") + 1`), o Spark aplica `lit` por você. `lit` é necessário quando a constante é a coluna inteira.
@@ -233,10 +233,10 @@ Quando você soma uma coluna com um número (`F.col("x") + 1`), o Spark aplica `
 O `CASE WHEN` do PySpark:
 
 ```python
-faixa = (F.when(F.col("totalPrice") >= 150, "alto")
-          .when(F.col("totalPrice") >= 50, "médio")
+faixa = (F.when(F.col("valor_total") >= 150, "alto")
+          .when(F.col("valor_total") >= 50, "médio")
           .otherwise("baixo"))
-vendas.select("totalPrice", faixa.alias("faixa")).show(5)
+vendas.select("valor_total", faixa.alias("faixa")).show(5)
 ```
 
 Sem `otherwise`, o que não casar vira `NULL`.
@@ -245,9 +245,9 @@ Sem `otherwise`, o que não casar vira `NULL`.
 
 ```python
 vendas.select(
-    F.col("dateTime").cast("date").alias("dia"),
-    F.col("quantity").cast("string").alias("qtd_texto"),
-    F.col("totalPrice").cast("decimal(10,2)").alias("valor"),
+    F.col("data_hora").cast("date").alias("dia"),
+    F.col("quantidade").cast("string").alias("qtd_texto"),
+    F.col("valor_total").cast("decimal(10,2)").alias("valor"),
 ).printSchema()
 ```
 
@@ -257,11 +257,11 @@ Qualquer expressão SQL pode virar coluna. Útil quando a forma SQL é mais curt
 
 ```python
 vendas.select(
-    "product",
-    F.expr("CASE WHEN quantity >= 5 THEN 'atacado' ELSE 'varejo' END AS tipo"),
+    "produto",
+    F.expr("CASE WHEN quantidade >= 5 THEN 'atacado' ELSE 'varejo' END AS tipo"),
 ).show(3)
 
-vendas.selectExpr("product", "totalPrice * 0.9 AS com_desconto", "upper(paymentMethod) AS pagamento").show(3)
+vendas.selectExpr("produto", "valor_total * 0.9 AS com_desconto", "upper(forma_pagamento) AS pagamento").show(3)
 ```
 
 PySpark e SQL geram **o mesmo plano**. Escolha pela legibilidade, e não pelo desempenho.
@@ -271,11 +271,11 @@ PySpark e SQL geram **o mesmo plano**. Escolha pela legibilidade, e não pelo de
 ```python
 resultado = (vendas
     .select(
-        F.col("transactionID").alias("id"),
-        F.col("dateTime").cast("date").alias("dia"),
-        F.initcap("product").alias("produto"),
-        (F.col("quantity") * F.col("unitPrice")).alias("bruto"),
-        F.when(F.col("paymentMethod") == "pix", F.lit("instantâneo")).otherwise(F.col("paymentMethod")).alias("pagamento"),
+        F.col("id_transacao").alias("id"),
+        F.col("data_hora").cast("date").alias("dia"),
+        F.initcap("produto").alias("produto"),
+        (F.col("quantidade") * F.col("preco_unitario")).alias("bruto"),
+        F.when(F.col("forma_pagamento") == "pix", F.lit("instantâneo")).otherwise(F.col("forma_pagamento")).alias("pagamento"),
     )
     .filter((F.col("bruto") >= 50) & F.col("dia").isNotNull())
 )
@@ -299,7 +299,7 @@ O dia a dia do engenheiro de dados: ler, limpar, padronizar e gravar. Este módu
 
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 ```
 
 ## Colunas
@@ -309,9 +309,9 @@ vendas = spark.table("samples.bakehouse.sales_transactions")
 `select` escolhe (e pode calcular) colunas; `drop` remove as que você não quer.
 
 ```python
-v = vendas.select("transactionID", "product", "quantity", "totalPrice")
+v = vendas.select("id_transacao", "produto", "quantidade", "valor_total")
 print(v.columns)
-print(vendas.drop("cardNumber", "customerID").columns)
+print(vendas.drop("cardNumber", "id_cliente").columns)
 ```
 
 Truque útil: selecionar por padrão usando o Python para montar a lista.
@@ -327,13 +327,13 @@ Cria uma coluna (ou substitui, se o nome já existir) e mantém todas as outras.
 
 ```python
 v2 = (vendas
-      .withColumn("dia", F.to_date("dateTime"))
-      .withColumn("totalPrice", F.round("totalPrice", 1)))      # substitui a existente
-v2.select("dia", "totalPrice").show(2)
+      .withColumn("dia", F.to_date("data_hora"))
+      .withColumn("valor_total", F.round("valor_total", 1)))      # substitui a existente
+v2.select("dia", "valor_total").show(2)
 
 v3 = vendas.withColumns({
-    "bruto": F.col("quantity") * F.col("unitPrice"),
-    "desconto": F.col("quantity") * F.col("unitPrice") - F.col("totalPrice"),
+    "bruto": F.col("quantidade") * F.col("preco_unitario"),
+    "desconto": F.col("quantidade") * F.col("preco_unitario") - F.col("valor_total"),
 })
 v3.select("bruto", "desconto").show(2)
 ```
@@ -343,16 +343,17 @@ v3.select("bruto", "desconto").show(2)
 ### Renomear
 
 ```python
-vendas.withColumnRenamed("totalPrice", "valor_total").select("valor_total").show(2)
-vendas.withColumnsRenamed({"product": "produto", "quantity": "qtd"}).select("produto", "qtd").show(2)
+vendas.withColumnRenamed("valor_total", "valor").select("valor").show(2)
+vendas.withColumnsRenamed({"produto": "item", "quantidade": "qtd"}).select("item", "qtd").show(2)
 ```
 
-Para padronizar todos os nomes de uma vez (por exemplo, para `snake_case`), `toDF` recebe a lista nova:
+Para padronizar todos os nomes de uma vez, `toDF` recebe a lista nova. Um caso comum: dados de um sistema com nomes em `camelCase` (como o dataset original em inglês do Databricks) que você quer em `snake_case`:
 
 ```python
 import re
-snake = [re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", c).lower() for c in vendas.columns]
-vendas.toDF(*snake).printSchema()
+origem = spark.createDataFrame([(1, 9.9, "pix")], "transactionID INT, totalPrice DOUBLE, paymentMethod STRING")
+snake = [re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", c).lower() for c in origem.columns]
+origem.toDF(*snake).printSchema()
 ```
 
 ## Linhas
@@ -362,11 +363,11 @@ vendas.toDF(*snake).printSchema()
 São sinônimos. Recebem uma expressão de coluna **ou** uma string SQL:
 
 ```python
-vendas.filter(F.col("paymentMethod").isin("pix", "cartao")).count()
+vendas.filter(F.col("forma_pagamento").isin("pix", "cartao")).count()
 ```
 
 ```python
-vendas.where("quantity >= 5 AND product LIKE 'B%'").select("product", "quantity").show(3)
+vendas.where("quantidade >= 5 AND produto LIKE 'B%'").select("produto", "quantidade").show(3)
 ```
 
 Outros testes comuns: `.between(a, b)`, `.like("%x%")`, `.rlike("regex")`, `.startswith("x")`, `.contains("x")`, `.isNull()`.
@@ -375,8 +376,8 @@ Outros testes comuns: `.between(a, b)`, `.like("%x%")`, `.rlike("regex")`, `.sta
 
 ```python
 (vendas
- .orderBy(F.col("totalPrice").desc(), F.col("transactionID"))
- .select("transactionID", "product", "totalPrice")
+ .orderBy(F.col("valor_total").desc(), F.col("id_transacao"))
+ .select("id_transacao", "produto", "valor_total")
  .limit(3)
  .show())
 ```
@@ -386,8 +387,8 @@ Outros testes comuns: `.between(a, b)`, `.like("%x%")`, `.rlike("regex")`, `.sta
 ### Duplicatas
 
 ```python
-print(vendas.select("product").distinct().count())
-print(vendas.dropDuplicates(["product", "paymentMethod"]).count())
+print(vendas.select("produto").distinct().count())
+print(vendas.dropDuplicates(["produto", "forma_pagamento"]).count())
 ```
 
 `distinct()` considera todas as colunas. `dropDuplicates([cols])` considera só as indicadas e mantém **uma linha qualquer** de cada grupo. Se você precisa escolher **qual** (a mais recente), use uma janela (módulo 3).
@@ -396,14 +397,14 @@ print(vendas.dropDuplicates(["product", "paymentMethod"]).count())
 
 ```python
 silver = (vendas
-    .filter(F.col("totalPrice") > 0)
-    .dropDuplicates(["transactionID"])
+    .filter(F.col("valor_total") > 0)
+    .dropDuplicates(["id_transacao"])
     .withColumns({
-        "dia": F.to_date("dateTime"),
-        "valor": F.col("totalPrice").cast("decimal(10,2)"),
+        "dia": F.to_date("data_hora"),
+        "valor": F.col("valor_total").cast("decimal(10,2)"),
     })
-    .withColumnsRenamed({"product": "produto", "paymentMethod": "pagamento"})
-    .select("transactionID", "dia", "produto", "pagamento", "quantity", "valor")
+    .withColumnRenamed("forma_pagamento", "pagamento")
+    .select("id_transacao", "dia", "produto", "pagamento", "quantidade", "valor")
 )
 silver.show(5)
 ```
@@ -485,15 +486,15 @@ Aritmética e partes de data:
 
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 vendas.select(
-    "dateTime",
-    F.to_date("dateTime").alias("dia"),
-    F.date_format("dateTime", "yyyy-MM").alias("mes"),
-    F.dayofweek("dateTime").alias("dia_semana"),
-    F.date_add(F.to_date("dateTime"), 30).alias("vence_em"),
-    F.datediff(F.current_date(), "dateTime").alias("dias_atras"),
-    F.date_trunc("week", "dateTime").alias("semana"),
+    "data_hora",
+    F.to_date("data_hora").alias("dia"),
+    F.date_format("data_hora", "yyyy-MM").alias("mes"),
+    F.dayofweek("data_hora").alias("dia_semana"),
+    F.date_add(F.to_date("data_hora"), 30).alias("vence_em"),
+    F.datediff(F.current_date(), "data_hora").alias("dias_atras"),
+    F.date_trunc("week", "data_hora").alias("semana"),
 ).show(3)
 ```
 
@@ -638,7 +639,7 @@ Resumir dados e comparar cada linha com o seu grupo: as duas operações analít
 
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 ```
 
 ## groupBy + agg
@@ -651,19 +652,19 @@ vendas = spark.table("samples.bakehouse.sales_transactions")
 
 ```python
 resumo = (vendas
-    .groupBy("paymentMethod")
+    .groupBy("forma_pagamento")
     .agg(
         F.count("*").alias("vendas"),
-        F.countDistinct("customerID").alias("clientes"),
-        F.round(F.sum("totalPrice"), 2).alias("receita"),
-        F.round(F.avg("totalPrice"), 2).alias("ticket"),
-        F.max("dateTime").alias("ultima_venda"),
+        F.countDistinct("id_cliente").alias("clientes"),
+        F.round(F.sum("valor_total"), 2).alias("receita"),
+        F.round(F.avg("valor_total"), 2).alias("ticket"),
+        F.max("data_hora").alias("ultima_venda"),
     )
     .orderBy(F.desc("receita")))
 resumo.show()
 ```
 
-**Sempre dê nome** (`alias`) às agregações. O nome automático (`sum(totalPrice)`) é ruim de usar depois e vira problema ao gravar tabela.
+**Sempre dê nome** (`alias`) às agregações. O nome automático (`sum(valor_total)`) é ruim de usar depois e vira problema ao gravar tabela.
 
 Atalhos como `vendas.groupBy("x").count()` ou `.sum("col")` existem, mas o `agg` é o que escala para vários cálculos.
 
@@ -673,13 +674,13 @@ O mesmo padrão `CASE` dentro do agregado do SQL, com `F.when`:
 
 ```python
 (vendas
- .groupBy("franchiseID")
+ .groupBy("id_franquia")
  .agg(
-     F.sum(F.when(F.col("paymentMethod") == "pix", F.col("totalPrice")).otherwise(0)).alias("receita_pix"),
-     F.count_if(F.col("quantity") >= 5).alias("vendas_atacado"),
-     F.round(F.avg((F.col("paymentMethod") == "pix").cast("int")) * 100, 1).alias("pct_pix"),
+     F.sum(F.when(F.col("forma_pagamento") == "pix", F.col("valor_total")).otherwise(0)).alias("receita_pix"),
+     F.count_if(F.col("quantidade") >= 5).alias("vendas_atacado"),
+     F.round(F.avg((F.col("forma_pagamento") == "pix").cast("int")) * 100, 1).alias("pct_pix"),
  )
- .orderBy("franchiseID")
+ .orderBy("id_franquia")
  .show(5))
 ```
 
@@ -687,13 +688,13 @@ O mesmo padrão `CASE` dentro do agregado do SQL, com `F.when`:
 
 ```python
 (vendas
- .groupBy("customerID")
+ .groupBy("id_cliente")
  .agg(
-     F.collect_set("product").alias("produtos"),
-     F.max_by("product", "totalPrice").alias("produto_da_maior_compra"),
-     F.percentile_approx("totalPrice", 0.5).alias("mediana"),
+     F.collect_set("produto").alias("produtos"),
+     F.max_by("produto", "valor_total").alias("produto_da_maior_compra"),
+     F.percentile_approx("valor_total", 0.5).alias("mediana"),
  )
- .orderBy("customerID")
+ .orderBy("id_cliente")
  .show(3, truncate=False))
 ```
 
@@ -701,10 +702,10 @@ O mesmo padrão `CASE` dentro do agregado do SQL, com `F.when`:
 
 ```python
 (vendas
- .groupBy("product")
- .pivot("paymentMethod", ["pix", "cartao", "dinheiro"])
- .agg(F.sum("totalPrice"))
- .orderBy("product")
+ .groupBy("produto")
+ .pivot("forma_pagamento", ["pix", "cartao", "dinheiro"])
+ .agg(F.sum("valor_total"))
+ .orderBy("produto")
  .show(5))
 ```
 
@@ -714,9 +715,9 @@ Passe a lista de valores (`["pix", "cartao", "dinheiro"]`). Sem ela, o Spark pre
 
 ```python
 (vendas
- .rollup("paymentMethod")
- .agg(F.count("*").alias("vendas"), F.round(F.sum("totalPrice"), 2).alias("receita"))
- .orderBy(F.col("paymentMethod").asc_nulls_last())
+ .rollup("forma_pagamento")
+ .agg(F.count("*").alias("vendas"), F.round(F.sum("valor_total"), 2).alias("receita"))
+ .orderBy(F.col("forma_pagamento").asc_nulls_last())
  .show())
 ```
 
@@ -728,15 +729,15 @@ Tabela gold de vendas diárias por loja, pronta para um painel:
 
 ```python
 gold = (vendas
-    .withColumn("dia", F.to_date("dateTime"))
-    .groupBy("dia", "franchiseID")
+    .withColumn("dia", F.to_date("data_hora"))
+    .groupBy("dia", "id_franquia")
     .agg(
         F.count("*").alias("vendas"),
-        F.round(F.sum("totalPrice"), 2).alias("receita"),
-        F.countDistinct("customerID").alias("clientes"),
-        F.round(F.sum("totalPrice") / F.count("*"), 2).alias("ticket_medio"),
+        F.round(F.sum("valor_total"), 2).alias("receita"),
+        F.countDistinct("id_cliente").alias("clientes"),
+        F.round(F.sum("valor_total") / F.count("*"), 2).alias("ticket_medio"),
     ))
-gold.orderBy("dia", "franchiseID").show(5)
+gold.orderBy("dia", "id_franquia").show(5)
 ```
 
 ## Na vida real
@@ -751,7 +752,7 @@ gold.orderBy("dia", "franchiseID").show(5)
 ```python
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 ```
 
 ## A especificação da janela
@@ -759,13 +760,13 @@ vendas = spark.table("samples.bakehouse.sales_transactions")
 Em PySpark, você **define a janela uma vez** num objeto `Window` e usa com `.over(janela)`:
 
 ```python
-por_produto = Window.partitionBy("product").orderBy(F.col("totalPrice").desc())
+por_produto = Window.partitionBy("produto").orderBy(F.col("valor_total").desc())
 
 (vendas
  .withColumn("posicao", F.row_number().over(por_produto))
  .withColumn("rank", F.rank().over(por_produto))
- .withColumn("media_produto", F.round(F.avg("totalPrice").over(Window.partitionBy("product")), 2))
- .select("product", "totalPrice", "posicao", "rank", "media_produto")
+ .withColumn("media_produto", F.round(F.avg("valor_total").over(Window.partitionBy("produto")), 2))
+ .select("produto", "valor_total", "posicao", "rank", "media_produto")
  .show(5))
 ```
 
@@ -780,7 +781,7 @@ top2 = (vendas
     .withColumn("posicao", F.row_number().over(por_produto))
     .filter(F.col("posicao") <= 2)
     .drop("posicao"))
-top2.select("product", "transactionID", "totalPrice").orderBy("product", F.desc("totalPrice")).show(6)
+top2.select("produto", "id_transacao", "valor_total").orderBy("produto", F.desc("valor_total")).show(6)
 ```
 
 ## Deduplicação pela versão mais recente
@@ -807,8 +808,8 @@ atual.show()
 
 ```python
 mensal = (vendas
-    .groupBy(F.date_trunc("month", "dateTime").alias("mes"))
-    .agg(F.round(F.sum("totalPrice"), 2).alias("receita")))
+    .groupBy(F.date_trunc("month", "data_hora").alias("mes"))
+    .agg(F.round(F.sum("valor_total"), 2).alias("receita")))
 
 ordem = Window.orderBy("mes")
 (mensal
@@ -824,8 +825,8 @@ ordem = Window.orderBy("mes")
 
 ```python
 diario = (vendas
-    .groupBy(F.to_date("dateTime").alias("dia"))
-    .agg(F.sum("totalPrice").alias("receita")))
+    .groupBy(F.to_date("data_hora").alias("dia"))
+    .agg(F.sum("valor_total").alias("receita")))
 
 acumulado = Window.orderBy("dia").rowsBetween(Window.unboundedPreceding, Window.currentRow)
 movel_7 = Window.orderBy("dia").rowsBetween(-6, Window.currentRow)
@@ -854,9 +855,9 @@ Juntar DataFrames é onde mais aparecem bugs silenciosos: linhas duplicadas, lin
 
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-lojas = spark.table("samples.bakehouse.sales_franchises")
-clientes = spark.table("samples.bakehouse.sales_customers")
+vendas = spark.table("samples.padaria.vendas")
+lojas = spark.table("samples.padaria.franquias")
+clientes = spark.table("samples.padaria.clientes")
 ```
 
 ## A assinatura
@@ -865,26 +866,26 @@ clientes = spark.table("samples.bakehouse.sales_customers")
 esquerda.join(direita, on=chave_ou_condição, how="inner")
 ```
 
-- `on` pode ser: o **nome** de uma coluna (`"franchiseID"`), uma **lista** de nomes, ou uma **condição** (`vendas.franchiseID == lojas.franchiseID`).
+- `on` pode ser: o **nome** de uma coluna (`"id_franquia"`), uma **lista** de nomes, ou uma **condição** (`vendas.id_franquia == lojas.id_franquia`).
 - `how`: `"inner"` (padrão), `"left"`, `"right"`, `"full"`, `"left_semi"`, `"left_anti"`, `"cross"`.
 
 ## Join pelo nome da coluna
 
-Quando a chave tem o mesmo nome dos dois lados, passe o nome. O resultado tem **uma** coluna `franchiseID`, sem ambiguidade:
+Quando a chave tem o mesmo nome dos dois lados, passe o nome. O resultado tem **uma** coluna `id_franquia`, sem ambiguidade:
 
 ```python
-j = vendas.join(lojas, "franchiseID", "inner")
-j.select("franchiseID", "product", "name", F.col("city").alias("cidade_loja")).show(3)
+j = vendas.join(lojas, "id_franquia", "inner")
+j.select("id_franquia", "produto", "nome", F.col("cidade").alias("cidade_loja")).show(3)
 ```
 
 ## Join por condição e a coluna ambígua
 
-Com uma condição, as **duas** colunas `franchiseID` continuam no resultado. Pedir `"franchiseID"` depois dá erro de ambiguidade:
+Com uma condição, as **duas** colunas `id_franquia` continuam no resultado. Pedir `"id_franquia"` depois dá erro de ambiguidade:
 
 ```python
-j2 = vendas.join(lojas, vendas.franchiseID == lojas.franchiseID)
+j2 = vendas.join(lojas, vendas.id_franquia == lojas.id_franquia)
 try:
-    j2.select("franchiseID").show(1)
+    j2.select("id_franquia").show(1)
 except Exception as e:
     print(type(e).__name__, "->", str(e)[:120])
 ```
@@ -893,36 +894,36 @@ Três soluções:
 
 ```python
 # 1. apontar o lado pelo DataFrame de origem
-j2.select(vendas.franchiseID, lojas.name).show(2)
+j2.select(vendas.id_franquia, lojas.nome).show(2)
 
 # 2. usar aliases (o jeito mais legível quando há várias tabelas)
 j3 = (vendas.alias("v")
-      .join(lojas.alias("l"), F.col("v.franchiseID") == F.col("l.franchiseID"))
-      .select("v.transactionID", "l.name", F.col("l.city").alias("cidade_loja")))
+      .join(lojas.alias("l"), F.col("v.id_franquia") == F.col("l.id_franquia"))
+      .select("v.id_transacao", "l.nome", F.col("l.cidade").alias("cidade_loja")))
 j3.show(2)
 
 # 3. renomear antes de juntar
-j4 = vendas.join(lojas.withColumnRenamed("city", "cidade_loja"), "franchiseID")
+j4 = vendas.join(lojas.withColumnRenamed("cidade", "cidade_loja"), "id_franquia")
 print(j4.columns)
 ```
 
-Repare que `vendas` e `clientes` **também** têm colunas com o mesmo nome (`city` está em lojas e clientes). Ao juntar três tabelas, renomeie ou use alias logo de início.
+Repare que `vendas` e `clientes` **também** têm colunas com o mesmo nome (`cidade` está em lojas e clientes). Ao juntar três tabelas, renomeie ou use alias logo de início.
 
 ## left, semi e anti
 
 ```python
 # todas as lojas, com o número de avaliações (0 quando não há)
-avaliacoes = spark.table("samples.bakehouse.media_customer_reviews")
-(lojas.join(avaliacoes, "franchiseID", "left")
-      .groupBy("franchiseID", "name")
-      .agg(F.count("review_id").alias("avaliacoes"))
-      .orderBy("avaliacoes", "franchiseID")
+avaliacoes = spark.table("samples.padaria.avaliacoes")
+(lojas.join(avaliacoes, "id_franquia", "left")
+      .groupBy("id_franquia", "nome")
+      .agg(F.count("id_avaliacao").alias("avaliacoes"))
+      .orderBy("avaliacoes", "id_franquia")
       .show(4))
 ```
 
 ```python
-com_avaliacao = lojas.join(avaliacoes, "franchiseID", "left_semi")     # lojas que TÊM avaliação, sem duplicar
-sem_avaliacao = lojas.join(avaliacoes, "franchiseID", "left_anti")     # lojas que NÃO têm
+com_avaliacao = lojas.join(avaliacoes, "id_franquia", "left_semi")     # lojas que TÊM avaliação, sem duplicar
+sem_avaliacao = lojas.join(avaliacoes, "id_franquia", "left_anti")     # lojas que NÃO têm
 print(com_avaliacao.count(), sem_avaliacao.count(), lojas.count())
 ```
 
@@ -931,9 +932,9 @@ print(com_avaliacao.count(), sem_avaliacao.count(), lojas.count())
 Se a chave se repete dos dois lados, o join multiplica linhas. Confira a unicidade da dimensão:
 
 ```python
-duplicadas = lojas.groupBy("franchiseID").count().filter("count > 1").count()
+duplicadas = lojas.groupBy("id_franquia").count().filter("count > 1").count()
 print("chaves duplicadas nas lojas:", duplicadas)
-assert duplicadas == 0, "franchiseID deveria ser único em lojas"
+assert duplicadas == 0, "id_franquia deveria ser único em lojas"
 ```
 
 Um `assert` assim no seu pipeline transforma um bug silencioso (receita duplicada no painel) num erro barulhento (o job falha e alguém investiga).
@@ -943,9 +944,9 @@ Um `assert` assim no seu pipeline transforma um bug silencioso (receita duplicad
 Juntar uma tabela grande com uma pequena: a pequena é copiada para todos os executores e a grande não precisa se mover. O Spark faz isso sozinho abaixo de `spark.sql.autoBroadcastJoinThreshold` (10 MB por padrão); você pode forçar com `F.broadcast`:
 
 ```python
-(vendas.join(F.broadcast(lojas), "franchiseID")
-       .groupBy("city")
-       .agg(F.round(F.sum("totalPrice"), 2).alias("receita"))
+(vendas.join(F.broadcast(lojas), "id_franquia")
+       .groupBy("cidade")
+       .agg(F.round(F.sum("valor_total"), 2).alias("receita"))
        .explain())
 ```
 
@@ -953,7 +954,7 @@ No plano, `BroadcastHashJoin` + `BroadcastExchange` em vez de `SortMergeJoin` + 
 
 ```python
 spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
-vendas.join(clientes, "customerID").explain()
+vendas.join(clientes, "id_cliente").explain()
 spark.conf.set("spark.sql.autoBroadcastJoinThreshold", 10485760)
 ```
 
@@ -1073,8 +1074,8 @@ eventos.select("evento_id", "usuario.*").printSchema()
 E para montar um struct, `F.struct`:
 
 ```python
-vendas = spark.table("samples.bakehouse.sales_transactions")
-vendas.select("transactionID", F.struct("product", "quantity", "totalPrice").alias("item")).printSchema()
+vendas = spark.table("samples.padaria.vendas")
+vendas.select("id_transacao", F.struct("produto", "quantidade", "valor_total").alias("item")).printSchema()
 ```
 
 ## Array: tamanho, posição e pertinência
@@ -1193,7 +1194,7 @@ Uma **UDF** (*user-defined function*) é uma função Python aplicada linha a li
 
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 
 @F.udf(returnType="string")
 def faixa_udf(valor):
@@ -1201,7 +1202,7 @@ def faixa_udf(valor):
         return None
     return "alto" if valor >= 150 else ("médio" if valor >= 50 else "baixo")
 
-vendas.select("totalPrice", faixa_udf("totalPrice").alias("faixa")).show(4)
+vendas.select("valor_total", faixa_udf("valor_total").alias("faixa")).show(4)
 ```
 
 Sempre declare o `returnType`: sem ele, o resultado é `string`, e números viram texto.
@@ -1213,10 +1214,10 @@ Para cada linha, o dado sai do motor do Spark, é **serializado**, enviado a um 
 A mesma lógica com funções nativas roda inteira no motor:
 
 ```python
-faixa_nativa = (F.when(F.col("totalPrice") >= 150, "alto")
-                 .when(F.col("totalPrice") >= 50, "médio")
+faixa_nativa = (F.when(F.col("valor_total") >= 150, "alto")
+                 .when(F.col("valor_total") >= 50, "médio")
                  .otherwise("baixo"))
-vendas.select("totalPrice", faixa_nativa.alias("faixa")).show(4)
+vendas.select("valor_total", faixa_nativa.alias("faixa")).show(4)
 ```
 
 Regra prática: **procure primeiro em `pyspark.sql.functions`**. Há mais de 400 funções: texto, regex, datas, arrays, JSON, hash, matemática, estatística. Use UDF só quando a lógica realmente não existe nativa (uma biblioteca Python específica, um algoritmo próprio).
@@ -1239,7 +1240,7 @@ spark.createDataFrame([("a1b22",), (None,)], "s STRING").select("s", digitos("s"
 
 ```python
 spark.udf.register("faixa_py", lambda v: None if v is None else ("alto" if v >= 150 else "baixo"), "string")
-spark.sql("SELECT faixa_py(totalPrice) AS faixa, count(*) AS n FROM samples.bakehouse.sales_transactions GROUP BY 1").show()
+spark.sql("SELECT faixa_py(valor_total) AS faixa, count(*) AS n FROM samples.padaria.vendas GROUP BY 1").show()
 ```
 
 Para uma regra compartilhada no Unity Catalog, prefira uma **função SQL** (`CREATE FUNCTION … RETURN …`), que é inline e rápida, ou uma função Python governada (`CREATE FUNCTION … LANGUAGE PYTHON`).
@@ -1256,7 +1257,7 @@ from pyspark.sql.functions import pandas_udf
 def com_imposto(valores: pd.Series) -> pd.Series:
     return (valores * 1.12).round(2)
 
-vendas.select("totalPrice", com_imposto("totalPrice").alias("com_imposto")).show(3)
+vendas.select("valor_total", com_imposto("valor_total").alias("com_imposto")).show(3)
 ```
 
 Também existem `applyInPandas` (uma função pandas por **grupo**, útil para treinar um modelo por loja) e `mapInPandas`.
@@ -1278,13 +1279,13 @@ Um DataFrame vira uma tabela consultável em SQL com uma **view temporária**:
 
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-vendas.filter("paymentMethod = 'pix'").createOrReplaceTempView("vendas_pix")
+vendas = spark.table("samples.padaria.vendas")
+vendas.filter("forma_pagamento = 'pix'").createOrReplaceTempView("vendas_pix")
 
 por_produto = spark.sql("""
-    SELECT product, count(*) AS vendas, round(sum(totalPrice), 2) AS receita
+    SELECT produto, count(*) AS vendas, round(sum(valor_total), 2) AS receita
     FROM vendas_pix
-    GROUP BY product
+    GROUP BY produto
 """)
 por_produto.orderBy(F.desc("receita")).show(3)
 ```
@@ -1296,7 +1297,7 @@ A view vive só na sessão. Use para a parte que fica mais clara em SQL (agrega�
 ```python
 minimo = 100
 seguro = spark.sql(
-    "SELECT count(*) AS n FROM samples.bakehouse.sales_transactions WHERE totalPrice >= :minimo",
+    "SELECT count(*) AS n FROM samples.padaria.vendas WHERE valor_total >= :minimo",
     args={"minimo": minimo})
 seguro.show()
 ```
@@ -1320,14 +1321,14 @@ Padrão **errado** (lógica linha a linha no driver):
 ```python norun
 total = 0
 for linha in vendas.collect():          # traz tudo para uma máquina
-    if linha.paymentMethod == "pix":
-        total += linha.totalPrice
+    if linha.forma_pagamento == "pix":
+        total += linha.valor_total
 ```
 
 Padrão **certo** (o cálculo roda distribuído, só o resultado volta):
 
 ```python
-total = vendas.filter("paymentMethod = 'pix'").agg(F.sum("totalPrice")).first()[0]
+total = vendas.filter("forma_pagamento = 'pix'").agg(F.sum("valor_total")).first()[0]
 print(round(total, 2))
 ```
 
@@ -1336,10 +1337,10 @@ print(round(total, 2))
 Trazer **pouca** coisa para o driver é normal e útil: uma lista de valores para parametrizar o próximo passo, um número para decidir se o pipeline continua.
 
 ```python
-formas = [r.paymentMethod for r in vendas.select("paymentMethod").distinct().collect()]
+formas = [r.forma_pagamento for r in vendas.select("forma_pagamento").distinct().collect()]
 print(formas)
 
-qtd_invalidas = vendas.filter("totalPrice <= 0").count()
+qtd_invalidas = vendas.filter("valor_total <= 0").count()
 if qtd_invalidas > 0:
     raise ValueError(f"{qtd_invalidas} vendas com valor inválido")
 print("validação ok")
@@ -1360,7 +1361,7 @@ Desempenho em Spark é, quase sempre, sobre três coisas: **ler menos**, **mover
 
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 ```
 
 ## Quantas partições e como os dados se dividem
@@ -1392,7 +1393,7 @@ Com o **AQE** ligado (padrão no Databricks), o Spark junta as partições peque
 ## repartition: redistribuir (com shuffle)
 
 ```python
-por_hash = vendas.repartition(4, "paymentMethod")
+por_hash = vendas.repartition(4, "forma_pagamento")
 print(por_hash.rdd.getNumPartitions())
 por_hash.groupBy(F.spark_partition_id().alias("particao")).count().orderBy("particao").show()
 ```
@@ -1424,9 +1425,9 @@ print(menos.rdd.getNumPartitions())
 
 ```python
 (vendas
- .filter(F.col("paymentMethod") == "pix")
- .groupBy("product")
- .agg(F.sum("totalPrice").alias("receita"))
+ .filter(F.col("forma_pagamento") == "pix")
+ .groupBy("produto")
+ .agg(F.sum("valor_total").alias("receita"))
  .orderBy(F.desc("receita"))
  .explain())
 ```
@@ -1444,8 +1445,8 @@ Leia de baixo para cima e conte os `Exchange`: cada um é um shuffle. Aqui há d
 
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-lojas = spark.table("samples.bakehouse.sales_franchises")
+vendas = spark.table("samples.padaria.vendas")
+lojas = spark.table("samples.padaria.franquias")
 ```
 
 ## Broadcast join
@@ -1453,11 +1454,11 @@ lojas = spark.table("samples.bakehouse.sales_franchises")
 Já visto no módulo 4: a dimensão pequena é copiada para cada executor e o lado grande não se move. Duas formas de garantir:
 
 ```python
-vendas.join(F.broadcast(lojas), "franchiseID").groupBy("state").count().explain()
+vendas.join(F.broadcast(lojas), "id_franquia").groupBy("estado").count().explain()
 ```
 
 ```python
-vendas.join(lojas.hint("broadcast"), "franchiseID").groupBy("state").count().show(3)
+vendas.join(lojas.hint("broadcast"), "id_franquia").groupBy("estado").count().show(3)
 ```
 
 Com AQE, o Spark também pode **trocar** um sort merge join por broadcast **durante** a execução, quando descobre que um lado ficou pequeno depois dos filtros.
@@ -1475,24 +1476,24 @@ O que fazer, em ordem:
 ```python
 com_sal = (vendas
     .withColumn("sal", (F.rand(seed=42) * 4).cast("int"))
-    .groupBy("paymentMethod", "sal")
-    .agg(F.sum("totalPrice").alias("parcial"))          # etapa 1: chave + sal, mais distribuída
-    .groupBy("paymentMethod")
+    .groupBy("forma_pagamento", "sal")
+    .agg(F.sum("valor_total").alias("parcial"))          # etapa 1: chave + sal, mais distribuída
+    .groupBy("forma_pagamento")
     .agg(F.round(F.sum("parcial"), 2).alias("receita")))  # etapa 2: junta os parciais
-com_sal.orderBy("paymentMethod").show()
+com_sal.orderBy("forma_pagamento").show()
 ```
 
-O resultado é o mesmo de um `groupBy("paymentMethod")` direto; a diferença é que a etapa pesada fica dividida em 4 vezes mais tarefas.
+O resultado é o mesmo de um `groupBy("forma_pagamento")` direto; a diferença é que a etapa pesada fica dividida em 4 vezes mais tarefas.
 
 ## cache e persist
 
 Lembra que cada ação reexecuta o plano desde a leitura? `cache()` guarda o resultado na memória dos executores **na primeira ação**; as próximas ações reaproveitam.
 
 ```python
-caras = vendas.filter("totalPrice > 100").select("transactionID", "product", "totalPrice").cache()
+caras = vendas.filter("valor_total > 100").select("id_transacao", "produto", "valor_total").cache()
 print(caras.is_cached)
 print(caras.count())                                    # 1ª ação: calcula e guarda
-print(caras.groupBy("product").count().count())         # usa o cache
+print(caras.groupBy("produto").count().count())         # usa o cache
 caras.unpersist()                                       # libera a memória
 ```
 
@@ -1556,7 +1557,7 @@ O Structured Streaming trata um fluxo como uma **tabela que só cresce**. Você 
 ```python
 from pyspark.sql import functions as F
 
-fluxo = spark.readStream.table("samples.bakehouse.sales_transactions")
+fluxo = spark.readStream.table("samples.padaria.vendas")
 print(fluxo.isStreaming)
 ```
 
@@ -1568,7 +1569,7 @@ Um stream só começa a rodar quando você inicia uma escrita:
 
 ```python
 q = (fluxo
-     .filter("totalPrice > 100")
+     .filter("valor_total > 100")
      .withColumn("processado_em", F.current_timestamp())
      .writeStream
      .option("checkpointLocation", "/Volumes/main/default/chk/curso_vendas_caras")
@@ -1602,8 +1603,8 @@ O `availableNow` é a forma mais comum no Databricks: um job agendado de hora em
 Rode o bloco acima **de novo**: como o checkpoint lembra o que já foi lido, a contagem não muda (nenhum dado novo chegou).
 
 ```python
-q = (spark.readStream.table("samples.bakehouse.sales_transactions")
-     .filter("totalPrice > 100")
+q = (spark.readStream.table("samples.padaria.vendas")
+     .filter("valor_total > 100")
      .withColumn("processado_em", F.current_timestamp())
      .writeStream
      .option("checkpointLocation", "/Volumes/main/default/chk/curso_vendas_caras")
@@ -1753,27 +1754,27 @@ from pyspark.sql import DataFrame, functions as F
 
 def apenas_validas(df: DataFrame) -> DataFrame:
     """Remove vendas com valor ou quantidade inválidos."""
-    return df.filter((F.col("totalPrice") > 0) & (F.col("quantity") > 0))
+    return df.filter((F.col("valor_total") > 0) & (F.col("quantidade") > 0))
 
-def com_dia(df: DataFrame, coluna_ts: str = "dateTime") -> DataFrame:
+def com_dia(df: DataFrame, coluna_ts: str = "data_hora") -> DataFrame:
     """Acrescenta a coluna dia a partir de um timestamp."""
     return df.withColumn("dia", F.to_date(coluna_ts))
 
 def receita_diaria(df: DataFrame) -> DataFrame:
     """Agrega por dia e loja."""
-    return (df.groupBy("dia", "franchiseID")
-              .agg(F.count("*").alias("vendas"), F.round(F.sum("totalPrice"), 2).alias("receita")))
+    return (df.groupBy("dia", "id_franquia")
+              .agg(F.count("*").alias("vendas"), F.round(F.sum("valor_total"), 2).alias("receita")))
 ```
 
 E o pipeline vira uma composição legível com `transform`:
 
 ```python
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 gold = (vendas
         .transform(apenas_validas)
         .transform(com_dia)
         .transform(receita_diaria))
-gold.orderBy("dia", "franchiseID").show(5)
+gold.orderBy("dia", "id_franquia").show(5)
 ```
 
 `df.transform(f)` é só `f(df)`, mas deixa o encadeamento na ordem em que você lê.
@@ -1790,7 +1791,7 @@ catalogo = dbutils.widgets.get("catalogo")
 data_inicio = dbutils.widgets.get("data_inicio")
 print(catalogo, data_inicio)
 
-recorte = vendas.filter(F.col("dateTime") >= F.lit(data_inicio).cast("timestamp"))
+recorte = vendas.filter(F.col("data_hora") >= F.lit(data_inicio).cast("timestamp"))
 print(recorte.count())
 ```
 
@@ -1805,7 +1806,7 @@ def validar(df: DataFrame) -> DataFrame:
     problemas = {
         "receita negativa": df.filter("receita < 0").count(),
         "dia nulo": df.filter("dia IS NULL").count(),
-        "chave duplicada": df.groupBy("dia", "franchiseID").count().filter("count > 1").count(),
+        "chave duplicada": df.groupBy("dia", "id_franquia").count().filter("count > 1").count(),
     }
     erros = {k: v for k, v in problemas.items() if v > 0}
     if erros:
@@ -1866,14 +1867,14 @@ from pyspark.sql import functions as F
 from pyspark.testing import assertDataFrameEqual, assertSchemaEqual
 
 def apenas_validas(df):
-    return df.filter((F.col("totalPrice") > 0) & (F.col("quantity") > 0))
+    return df.filter((F.col("valor_total") > 0) & (F.col("quantidade") > 0))
 
 entrada = spark.createDataFrame(
     [(1, 10.0, 2), (2, -5.0, 1), (3, 8.0, 0), (4, 3.5, 1)],
-    "id INT, totalPrice DOUBLE, quantity INT")
+    "id INT, valor_total DOUBLE, quantidade INT")
 esperado = spark.createDataFrame(
     [(1, 10.0, 2), (4, 3.5, 1)],
-    "id INT, totalPrice DOUBLE, quantity INT")
+    "id INT, valor_total DOUBLE, quantidade INT")
 
 assertDataFrameEqual(apenas_validas(entrada), esperado)
 print("teste passou")
@@ -1882,7 +1883,7 @@ print("teste passou")
 Por padrão, a **ordem das linhas não importa** (DataFrames não têm ordem garantida). Quando o teste falha, a mensagem mostra as linhas diferentes:
 
 ```python
-errado = spark.createDataFrame([(1, 10.0, 2)], "id INT, totalPrice DOUBLE, quantity INT")
+errado = spark.createDataFrame([(1, 10.0, 2)], "id INT, valor_total DOUBLE, quantidade INT")
 try:
     assertDataFrameEqual(apenas_validas(entrada), errado)
 except AssertionError as e:
@@ -1896,7 +1897,7 @@ Parâmetros úteis: `checkRowOrder=True` (quando a ordem importa), `rtol`/`atol`
 ```python
 from pyspark.sql.types import StructType, StructField, IntegerType, DoubleType
 assertSchemaEqual(entrada.schema, StructType([
-    StructField("id", IntegerType()), StructField("totalPrice", DoubleType()), StructField("quantity", IntegerType())]))
+    StructField("id", IntegerType()), StructField("valor_total", DoubleType()), StructField("quantidade", IntegerType())]))
 print("schema ok")
 ```
 
@@ -1921,8 +1922,8 @@ def spark():
     return SparkSession.builder.getOrCreate()
 
 def test_remove_valores_invalidos(spark):
-    entrada = spark.createDataFrame([(1, 10.0, 2), (2, -5.0, 1)], "id INT, totalPrice DOUBLE, quantity INT")
-    esperado = spark.createDataFrame([(1, 10.0, 2)], "id INT, totalPrice DOUBLE, quantity INT")
+    entrada = spark.createDataFrame([(1, 10.0, 2), (2, -5.0, 1)], "id INT, valor_total DOUBLE, quantidade INT")
+    esperado = spark.createDataFrame([(1, 10.0, 2)], "id INT, valor_total DOUBLE, quantidade INT")
     assertDataFrameEqual(apenas_validas(entrada), esperado)
 ```
 
@@ -1964,7 +1965,7 @@ catalogo = dbutils.widgets.get("catalogo")
 data_inicio = dbutils.widgets.get("data_inicio")
 
 origem = (spark.table(f"{catalogo}.vendas.transacoes")
-          .filter(F.col("dateTime") >= data_inicio))
+          .filter(F.col("data_hora") >= data_inicio))
 
 gold = (origem
         .transform(apenas_validas)
@@ -1974,7 +1975,7 @@ gold = (origem
 
 alvo = DeltaTable.forName(spark, f"{catalogo}.gold.receita_diaria")
 (alvo.alias("t")
-     .merge(gold.alias("s"), "t.dia = s.dia AND t.franchiseID = s.franchiseID")
+     .merge(gold.alias("s"), "t.dia = s.dia AND t.id_franquia = s.id_franquia")
      .whenMatchedUpdateAll()
      .whenNotMatchedInsertAll()
      .execute())

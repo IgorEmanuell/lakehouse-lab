@@ -3,7 +3,7 @@
 Leia a tabela de vendas da padaria, mostre o **schema** e conte quantas vendas existem.
 ## Código
 ```python
-vendas = spark.[[table]]("samples.bakehouse.sales_transactions")
+vendas = spark.[[table]]("samples.padaria.vendas")
 vendas.[[printSchema]]()
 print("Total de vendas:", vendas.[[count]]())
 ```
@@ -20,8 +20,8 @@ Mostre só o produto e a quantidade das vendas com **3 ou mais unidades**.
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-grandes = vendas.[[filter|where]](F.[[col]]("quantity") >= 3).[[select]]("product", "quantity")
+vendas = spark.table("samples.padaria.vendas")
+grandes = vendas.[[filter|where]](F.[[col]]("quantidade") >= 3).[[select]]("produto", "quantidade")
 display(grandes.limit(5))
 ```
 ## Peças
@@ -37,13 +37,13 @@ Monte o código que calcula o **faturamento por produto**, do maior para o menor
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-fat = vendas.groupBy("product").agg(F.sum("totalPrice").alias("faturamento"))
+vendas = spark.table("samples.padaria.vendas")
+fat = vendas.groupBy("produto").agg(F.sum("valor_total").alias("faturamento"))
 display(fat.orderBy(F.desc("faturamento")).limit(5))
 ```
 ## Peças
 ```python
-fat = vendas.agg(F.sum("totalPrice")).groupBy("product")
+fat = vendas.agg(F.sum("valor_total")).groupBy("produto")
 ```
 ## Dica
 Primeiro o import, depois a leitura, depois agrupar e agregar, por fim ordenar e mostrar.
@@ -55,7 +55,7 @@ Primeiro o import, depois a leitura, depois agrupar e agregar, por fim ordenar e
 Rode uma consulta SQL a partir do Python e guarde o resultado num DataFrame chamado `df`.
 ## Código
 ```python
-df = [[spark.sql]]("SELECT paymentMethod, count(*) AS vendas FROM samples.bakehouse.sales_transactions GROUP BY paymentMethod")
+df = [[spark.sql]]("SELECT forma_pagamento, count(*) AS vendas FROM samples.padaria.vendas GROUP BY forma_pagamento")
 display(df)
 ```
 ## Aceita
@@ -71,9 +71,9 @@ Complete para que **nada** seja processado até a última linha. Use transforma�
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-pix = vendas.[[filter]](F.col("paymentMethod") == "pix")
-pix_caro = pix.[[withColumn]]("caro", F.col("totalPrice") > 50)
+vendas = spark.table("samples.padaria.vendas")
+pix = vendas.[[filter]](F.col("forma_pagamento") == "pix")
+pix_caro = pix.[[withColumn]]("caro", F.col("valor_total") > 50)
 print(pix_caro.[[count]]())
 ```
 ## Peças
@@ -85,12 +85,12 @@ Transformações devolvem outro DataFrame; ações devolvem um resultado (númer
 
 # @game id=g1-06 domain=1 type=write level=2 title="Endereço completo"
 ## Desafio
-Complete a consulta com o **nome completo de três níveis** da tabela de clientes da padaria (catálogo `samples`, schema `bakehouse`, tabela `sales_customers`).
+Complete a consulta com o **nome completo de três níveis** da tabela de clientes da padaria (catálogo `samples`, schema `padaria`, tabela `clientes`).
 ## Código
 ```sql
-SELECT city, count(*) AS clientes
-FROM [[samples.bakehouse.sales_customers]]
-GROUP BY city
+SELECT cidade, count(*) AS clientes
+FROM [[samples.padaria.clientes]]
+GROUP BY cidade
 ORDER BY clientes DESC
 ```
 ## Dica
@@ -103,8 +103,8 @@ Em código de produção, escreva sempre o nome completo. Assim, o resultado nã
 Veja o plano que o Spark montou para uma agregação e encontre o shuffle.
 ## Código
 ```python
-vendas = spark.table("samples.bakehouse.sales_transactions")
-por_loja = vendas.[[groupBy]]("franchiseID").[[count]]()
+vendas = spark.table("samples.padaria.vendas")
+por_loja = vendas.[[groupBy]]("id_franquia").[[count]]()
 por_loja.[[explain]]()
 ```
 ## Peças
@@ -112,7 +112,7 @@ plan, describe, orderBy, show
 ## Dica
 O método que imprime o plano físico tem o nome de "explicar" em inglês.
 ## Explicação
-No plano, a linha `Exchange hashpartitioning` é o **shuffle**: as linhas de cada `franchiseID` precisam se encontrar na mesma partição para serem contadas.
+No plano, a linha `Exchange hashpartitioning` é o **shuffle**: as linhas de cada `id_franquia` precisam se encontrar na mesma partição para serem contadas.
 
 # @game id=g1-08 domain=1 type=blanks level=3 title="Voltar no tempo com Delta"
 ## Desafio
@@ -334,10 +334,10 @@ Crie a coluna `faixa`: "alta" a partir de 100, "média" a partir de 40, "baixa" 
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 r = vendas.withColumn("faixa",
-    F.[[when]](F.col("totalPrice") >= 100, "alta")
-     .[[when]](F.col("totalPrice") >= 40, "média")
+    F.[[when]](F.col("valor_total") >= 100, "alta")
+     .[[when]](F.col("valor_total") >= 40, "média")
      .[[otherwise]]("baixa"))
 display(r.groupBy("faixa").count())
 ```
@@ -372,13 +372,13 @@ Junte vendas (grande) com franquias (pequena) **sem shuffle** da tabela de venda
 ## Código
 ```python
 from pyspark.sql.functions import [[broadcast]]
-vendas = spark.table("samples.bakehouse.sales_transactions")
-franquias = spark.table("samples.bakehouse.sales_franchises")
-res = vendas.join([[broadcast]](franquias), "[[franchiseID]]")
+vendas = spark.table("samples.padaria.vendas")
+franquias = spark.table("samples.padaria.franquias")
+res = vendas.join([[broadcast]](franquias), "[[id_franquia]]")
 res.explain()
 ```
 ## Peças
-cache, persist, customerID, repartition
+cache, persist, id_cliente, repartition
 ## Dica
 O nome da dica é "transmitir para todos".
 ## Explicação
@@ -391,11 +391,11 @@ Pergunta clássica de entrevista: os 3 produtos de **maior receita em cada franq
 ```python
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
-vendas = spark.table("samples.bakehouse.sales_transactions")
-rec = vendas.groupBy("franchiseID", "product").agg(F.sum("totalPrice").alias("receita"))
-w = Window.[[partitionBy]]("franchiseID").[[orderBy]](F.desc("receita"))
+vendas = spark.table("samples.padaria.vendas")
+rec = vendas.groupBy("id_franquia", "produto").agg(F.sum("valor_total").alias("receita"))
+w = Window.[[partitionBy]]("id_franquia").[[orderBy]](F.desc("receita"))
 top = rec.withColumn("pos", F.[[dense_rank]]().[[over]](w)).filter("pos <= 3")
-display(top.orderBy("franchiseID", "pos").limit(9))
+display(top.orderBy("id_franquia", "pos").limit(9))
 ```
 ## Peças
 groupBy, sortBy, sum, apply, rank_by
@@ -485,8 +485,8 @@ Crie uma função SQL no catálogo que aplica 12% de imposto. Complete a palavra
 ```sql
 CREATE OR REPLACE FUNCTION main.default.imposto_jogo(valor DOUBLE) RETURNS DOUBLE
 [[RETURN]] round(valor * 1.12, 2);
-SELECT product, totalPrice, main.default.imposto_jogo(totalPrice) AS com_imposto
-FROM samples.bakehouse.sales_transactions LIMIT 3
+SELECT produto, valor_total, main.default.imposto_jogo(valor_total) AS com_imposto
+FROM samples.padaria.vendas LIMIT 3
 ```
 ## Dica
 Depois de `RETURNS tipo`, vem a expressão que calcula o resultado.
@@ -499,8 +499,8 @@ Gere uma tabela com produtos nas linhas e formas de pagamento nas **colunas**.
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-tab = vendas.groupBy("product").[[pivot]]("paymentMethod", ["pix", "cartao", "dinheiro"]).[[agg]](F.sum("quantity"))
+vendas = spark.table("samples.padaria.vendas")
+tab = vendas.groupBy("produto").[[pivot]]("forma_pagamento", ["pix", "cartao", "dinheiro"]).[[agg]](F.sum("quantidade"))
 display(tab.limit(5))
 ```
 ## Peças
@@ -577,7 +577,7 @@ O `RESTORE` cria uma **nova** versão com o conteúdo da versão 1. O histórico
 A tarefa `ingestao` publica quantas linhas leu; a próxima tarefa lê esse valor.
 ## Código
 ```python
-n = spark.table("samples.bakehouse.sales_transactions").count()
+n = spark.table("samples.padaria.vendas").count()
 dbutils.jobs.[[taskValues]].[[set]](key="linhas", value=n)
 lido = dbutils.jobs.taskValues.[[get]](taskKey="ingestao", key="linhas", [[debugValue]]=0)
 print(lido)
@@ -823,8 +823,8 @@ O padrão é 200. Com o AQE ligado, o Spark junta partições pequenas sozinho d
 Crie uma tabela organizada pelas colunas mais filtradas e depois deixe o Databricks escolher as chaves.
 ## Código
 ```sql
-CREATE OR REPLACE TABLE main.default.vendas_lc [[CLUSTER BY]] (franchiseID, dateTime)
-AS SELECT * FROM samples.bakehouse.sales_transactions;
+CREATE OR REPLACE TABLE main.default.vendas_lc [[CLUSTER BY]] (id_franquia, data_hora)
+AS SELECT * FROM samples.padaria.vendas;
 [[OPTIMIZE]] main.default.vendas_lc;
 ALTER TABLE main.default.vendas_lc CLUSTER BY [[AUTO]];
 DESCRIBE DETAIL main.default.vendas_lc
@@ -922,7 +922,7 @@ Depois do `%pip`, o Python reinicia e as variáveis somem. Por isso os `%pip` fi
 Dê ao grupo `analistas` acesso de leitura à tabela de clientes.
 ## Código
 ```sql
-CREATE OR REPLACE TABLE main.default.clientes_jogo AS SELECT * FROM samples.bakehouse.sales_customers;
+CREATE OR REPLACE TABLE main.default.clientes_jogo AS SELECT * FROM samples.padaria.clientes;
 GRANT [[USE CATALOG]] ON CATALOG main TO analistas;
 GRANT [[USE SCHEMA]] ON SCHEMA main.default TO analistas;
 GRANT [[SELECT]] ON TABLE main.default.clientes_jogo TO analistas;
@@ -940,7 +940,7 @@ Sem `USE CATALOG` e `USE SCHEMA`, o `SELECT` na tabela não adianta. E lembre: n
 Retire do grupo `analistas` a permissão de leitura que você acabou de dar.
 ## Código
 ```sql
-CREATE TABLE IF NOT EXISTS main.default.clientes_jogo AS SELECT * FROM samples.bakehouse.sales_customers;
+CREATE TABLE IF NOT EXISTS main.default.clientes_jogo AS SELECT * FROM samples.padaria.clientes;
 [[REVOKE SELECT ON TABLE main.default.clientes_jogo FROM analistas]];
 SHOW GRANTS ON TABLE main.default.clientes_jogo
 ```
@@ -1062,7 +1062,7 @@ Complete o marcador de parâmetro para filtrar as lojas pelo estado guardado em 
 ## Código
 ```python
 uf = "SP"
-display(spark.sql("SELECT name, city FROM samples.bakehouse.sales_franchises WHERE state = [[:uf]]", args={"uf": uf}))
+display(spark.sql("SELECT nome, cidade FROM samples.padaria.franquias WHERE estado = [[:uf]]", args={"uf": uf}))
 ```
 ## Dica
 Dois-pontos seguidos do nome da chave em `args`.
@@ -1093,10 +1093,10 @@ Agrupe as vendas pelo **início do mês** e calcule o faturamento.
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 mensal = (vendas
-    .groupBy(F.[[date_trunc]]("[[month]]", "dateTime").alias("mes"))
-    .agg(F.round(F.sum("totalPrice"), 2).alias("faturamento"))
+    .groupBy(F.[[date_trunc]]("[[month]]", "data_hora").alias("mes"))
+    .agg(F.round(F.sum("valor_total"), 2).alias("faturamento"))
     .orderBy("mes"))
 display(mensal)
 ```
@@ -1126,15 +1126,15 @@ O `union` comum casa pela posição: aqui colocaria "cartao" na coluna `id` (ou 
 Monte a consulta que soma o faturamento por estado, juntando a fato de vendas com a dimensão de lojas.
 ## Código
 ```sql
-SELECT l.state AS estado, round(sum(f.totalPrice), 2) AS faturamento
-FROM samples.bakehouse.sales_transactions f
-JOIN samples.bakehouse.sales_franchises l ON f.franchiseID = l.franchiseID
-GROUP BY l.state
+SELECT l.estado AS estado, round(sum(f.valor_total), 2) AS faturamento
+FROM samples.padaria.vendas f
+JOIN samples.padaria.franquias l ON f.id_franquia = l.id_franquia
+GROUP BY l.estado
 ORDER BY faturamento DESC
 ```
 ## Peças
 ```sql
-WHERE sum(f.totalPrice) > 0
+WHERE sum(f.valor_total) > 0
 ```
 ## Dica
 FROM com a fato, JOIN com a dimensão, depois agrupar e ordenar.
@@ -1172,8 +1172,8 @@ Aplique a função `adicionar_auditoria` ao DataFrame usando o método que encad
 from pyspark.sql import functions as F
 def adicionar_auditoria(df):
     return df.withColumn("processado_em", F.current_timestamp())
-lojas = spark.table("samples.bakehouse.sales_franchises")
-display(lojas.[[transform(adicionar_auditoria)]].select("name", "processado_em").limit(3))
+lojas = spark.table("samples.padaria.franquias")
+display(lojas.[[transform(adicionar_auditoria)]].select("nome", "processado_em").limit(3))
 ```
 ## Aceita
 - transform( adicionar_auditoria )
@@ -1188,8 +1188,8 @@ Filtre as vendas no **pix** com **4 ou mais** unidades. Lembre: no PySpark não 
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-r = vendas.filter((F.col("paymentMethod") [[==]] "pix") [[&]] (F.col("quantity") >= 4))
+vendas = spark.table("samples.padaria.vendas")
+r = vendas.filter((F.col("forma_pagamento") [[==]] "pix") [[&]] (F.col("quantidade") >= 4))
 print(r.count())
 ```
 ## Peças
@@ -1205,9 +1205,9 @@ Calcule o valor bruto com um nome legível e acrescente a moeda fixa "BRL".
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-display(vendas.select("product",
-    (F.col("quantity") * F.col("unitPrice")).[[alias]]("bruto"),
+vendas = spark.table("samples.padaria.vendas")
+display(vendas.select("produto",
+    (F.col("quantidade") * F.col("preco_unitario")).[[alias]]("bruto"),
     F.[[lit]]("BRL").alias("moeda")).limit(3))
 ```
 ## Peças
@@ -1242,11 +1242,11 @@ Por produto: número de vendas, unidades vendidas e clientes distintos.
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-r = vendas.[[groupBy]]("product").[[agg]](
+vendas = spark.table("samples.padaria.vendas")
+r = vendas.[[groupBy]]("produto").[[agg]](
     F.count("*").alias("vendas"),
-    F.[[sum]]("quantity").alias("unidades"),
-    F.[[countDistinct]]("customerID").alias("clientes"))
+    F.[[sum]]("quantidade").alias("unidades"),
+    F.[[countDistinct]]("id_cliente").alias("clientes"))
 display(r.orderBy(F.desc("unidades")).limit(5))
 ```
 ## Peças
@@ -1262,18 +1262,18 @@ Monte o pipeline: ler, filtrar, juntar, agrupar e gravar.
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-lojas = spark.table("samples.bakehouse.sales_franchises")
-validas = vendas.filter(F.col("quantity") > 1)
-por_uf = validas.join(lojas, "franchiseID").groupBy("state").agg(F.sum("totalPrice").alias("faturamento"))
+vendas = spark.table("samples.padaria.vendas")
+lojas = spark.table("samples.padaria.franquias")
+validas = vendas.filter(F.col("quantidade") > 1)
+por_uf = validas.join(lojas, "id_franquia").groupBy("estado").agg(F.sum("valor_total").alias("faturamento"))
 por_uf.write.mode("overwrite").saveAsTable("main.default.jogo_faturamento_uf")
 display(spark.table("main.default.jogo_faturamento_uf").orderBy(F.desc("faturamento")))
 ```
 ## Peças
 ```python
-por_uf = validas.groupBy("state").join(lojas, "franchiseID")
+por_uf = validas.groupBy("estado").join(lojas, "id_franquia")
 ```
 ## Dica
-Só dá para agrupar por `state` depois do join que traz essa coluna.
+Só dá para agrupar por `estado` depois do join que traz essa coluna.
 ## Explicação
 O `write` é a ação que dispara tudo. Antes dele, cada linha só acrescentou passos ao plano.

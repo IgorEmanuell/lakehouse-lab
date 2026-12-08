@@ -3,10 +3,10 @@
 Liste produto e valor total das vendas pagas com **pix**, das mais caras para as mais baratas, só as 5 primeiras.
 ## Código
 ```sql
-[[SELECT]] product, totalPrice
-[[FROM]] samples.bakehouse.sales_transactions
-[[WHERE]] paymentMethod = 'pix'
-[[ORDER BY]] totalPrice DESC
+[[SELECT]] produto, valor_total
+[[FROM]] samples.padaria.vendas
+[[WHERE]] forma_pagamento = 'pix'
+[[ORDER BY]] valor_total DESC
 [[LIMIT]] 5
 ```
 ## Peças
@@ -38,9 +38,9 @@ Qualquer comparação com NULL usando `=` ou `<>` dá NULL, que o filtro trata c
 Liste as formas de pagamento **sem repetição**.
 ## Código
 ```sql
-SELECT [[DISTINCT]] paymentMethod
-FROM samples.bakehouse.sales_transactions
-ORDER BY paymentMethod
+SELECT [[DISTINCT]] forma_pagamento
+FROM samples.padaria.vendas
+ORDER BY forma_pagamento
 ```
 ## Aceita
 - DISTINCT
@@ -54,15 +54,15 @@ Uma palavra logo depois do SELECT remove linhas repetidas.
 Monte a consulta que traz vendas entre 50 e 100 reais, pagas em pix ou cartão, ordenadas pelo valor.
 ## Código
 ```sql
-SELECT transactionID, paymentMethod, totalPrice
-FROM samples.bakehouse.sales_transactions
-WHERE totalPrice BETWEEN 50 AND 100
-  AND paymentMethod IN ('pix', 'cartao')
-ORDER BY totalPrice
+SELECT id_transacao, forma_pagamento, valor_total
+FROM samples.padaria.vendas
+WHERE valor_total BETWEEN 50 AND 100
+  AND forma_pagamento IN ('pix', 'cartao')
+ORDER BY valor_total
 ```
 ## Peças
 ```sql
-HAVING totalPrice BETWEEN 50 AND 100
+HAVING valor_total BETWEEN 50 AND 100
 ```
 ## Dica
 Filtros de linha vão no WHERE, combinados com AND. HAVING é para grupos.
@@ -74,10 +74,10 @@ Filtros de linha vão no WHERE, combinados com AND. HAVING é para grupos.
 Calcule quantidade de vendas e receita por produto, mostrando só os produtos com receita acima de 1.000.
 ## Código
 ```sql
-SELECT product, count(*) AS vendas, round(sum(totalPrice), 2) AS receita
-FROM samples.bakehouse.sales_transactions
-[[GROUP BY]] product
-[[HAVING]] sum(totalPrice) > 1000
+SELECT produto, count(*) AS vendas, round(sum(valor_total), 2) AS receita
+FROM samples.padaria.vendas
+[[GROUP BY]] produto
+[[HAVING]] sum(valor_total) > 1000
 ORDER BY receita DESC
 ```
 ## Peças
@@ -85,7 +85,7 @@ WHERE, ORDER BY, PARTITION BY, FILTER
 ## Dica
 Agrupar, depois filtrar os grupos.
 ## Explicação
-WHERE filtra linhas **antes** de agrupar; HAVING filtra **depois**, e por isso pode usar agregações como `sum(totalPrice)`.
+WHERE filtra linhas **antes** de agrupar; HAVING filtra **depois**, e por isso pode usar agregações como `sum(valor_total)`.
 
 # @game id=gs-2-02 domain=2 type=blanks level=2 title="Classificar com CASE"
 ## Desafio
@@ -94,12 +94,12 @@ Classifique cada venda em faixa de valor e conte quantas há em cada faixa.
 ```sql
 SELECT
   [[CASE]]
-    [[WHEN]] totalPrice >= 150 THEN 'alta'
-    WHEN totalPrice >= 50 THEN 'média'
+    [[WHEN]] valor_total >= 150 THEN 'alta'
+    WHEN valor_total >= 50 THEN 'média'
     [[ELSE]] 'baixa'
   [[END]] AS faixa,
   count(*) AS vendas
-FROM samples.bakehouse.sales_transactions
+FROM samples.padaria.vendas
 GROUP BY ALL
 ORDER BY vendas DESC
 ```
@@ -116,26 +116,26 @@ Numa linha só, calcule a receita total e a receita só do **pix**.
 ## Código
 ```sql
 SELECT
-  round(sum(totalPrice), 2) AS receita_total,
-  round(sum(totalPrice) [[FILTER]] (WHERE paymentMethod = 'pix'), 2) AS receita_pix
-FROM samples.bakehouse.sales_transactions
+  round(sum(valor_total), 2) AS receita_total,
+  round(sum(valor_total) [[FILTER]] (WHERE forma_pagamento = 'pix'), 2) AS receita_pix
+FROM samples.padaria.vendas
 ```
 ## Aceita
 - FILTER
 ## Dica
 Uma cláusula logo depois da agregação limita quais linhas ela considera.
 ## Explicação
-`agg(...) FILTER (WHERE ...)` equivale a `sum(CASE WHEN ... THEN totalPrice END)`, mas é mais legível. Dá para ter várias agregações filtradas diferentes na mesma consulta.
+`agg(...) FILTER (WHERE ...)` equivale a `sum(CASE WHEN ... THEN valor_total END)`, mas é mais legível. Dá para ter várias agregações filtradas diferentes na mesma consulta.
 
 # @game id=gs-2-04 domain=2 type=blanks level=3 title="Subtotais com ROLLUP"
 ## Desafio
 Receita por forma de pagamento e produto, com subtotal por forma de pagamento e total geral.
 ## Código
 ```sql
-SELECT paymentMethod, product, round(sum(totalPrice), 2) AS receita
-FROM samples.bakehouse.sales_transactions
-GROUP BY [[ROLLUP]] (paymentMethod, product)
-ORDER BY paymentMethod NULLS LAST, product NULLS FIRST
+SELECT forma_pagamento, produto, round(sum(valor_total), 2) AS receita
+FROM samples.padaria.vendas
+GROUP BY [[ROLLUP]] (forma_pagamento, produto)
+ORDER BY forma_pagamento NULLS LAST, produto NULLS FIRST
 LIMIT 8
 ```
 ## Peças
@@ -150,11 +150,11 @@ Subtotais hierárquicos, da esquerda para a direita.
 Receita por cidade da loja, juntando vendas com franquias.
 ## Código
 ```sql
-SELECT f.city, round(sum(t.totalPrice), 2) AS receita
-FROM samples.bakehouse.sales_transactions [[t]]
-[[JOIN]] samples.bakehouse.sales_franchises f
-  [[ON]] t.franchiseID = f.franchiseID
-GROUP BY f.city
+SELECT f.cidade, round(sum(t.valor_total), 2) AS receita
+FROM samples.padaria.vendas [[t]]
+[[JOIN]] samples.padaria.franquias f
+  [[ON]] t.id_franquia = f.id_franquia
+GROUP BY f.cidade
 ORDER BY receita DESC
 LIMIT 5
 ```
@@ -163,18 +163,18 @@ WHERE, USING, UNION, AS f
 ## Dica
 Dê um apelido à tabela de vendas, junte com JOIN e diga a condição com ON.
 ## Explicação
-`JOIN` sem prefixo é INNER JOIN: só ficam as vendas que têm loja correspondente. Os apelidos `t` e `f` evitam ambiguidade, porque as duas tabelas têm `franchiseID`.
+`JOIN` sem prefixo é INNER JOIN: só ficam as vendas que têm loja correspondente. Os apelidos `t` e `f` evitam ambiguidade, porque as duas tabelas têm `id_franquia`.
 
 # @game id=gs-3-02 domain=3 type=write level=2 title="Lojas sem avaliação"
 ## Desafio
 Liste as lojas que **não** têm nenhuma avaliação.
 ## Código
 ```sql
-SELECT f.franchiseID, f.name
-FROM samples.bakehouse.sales_franchises f
-LEFT [[ANTI]] JOIN samples.bakehouse.media_customer_reviews r
-  ON f.franchiseID = r.franchiseID
-ORDER BY f.franchiseID
+SELECT f.id_franquia, f.nome
+FROM samples.padaria.franquias f
+LEFT [[ANTI]] JOIN samples.padaria.avaliacoes r
+  ON f.id_franquia = r.id_franquia
+ORDER BY f.id_franquia
 ```
 ## Aceita
 - ANTI
@@ -188,11 +188,11 @@ O oposto de SEMI.
 Empilhe numa só tabela a maior venda do pix e a maior venda em dinheiro, mantendo repetições.
 ## Código
 ```sql
-SELECT 'pix' AS origem, max(totalPrice) AS maior_venda
-FROM samples.bakehouse.sales_transactions WHERE paymentMethod = 'pix'
+SELECT 'pix' AS origem, max(valor_total) AS maior_venda
+FROM samples.padaria.vendas WHERE forma_pagamento = 'pix'
 [[UNION ALL]]
-SELECT 'dinheiro', max(totalPrice)
-FROM samples.bakehouse.sales_transactions WHERE paymentMethod = 'dinheiro'
+SELECT 'dinheiro', max(valor_total)
+FROM samples.padaria.vendas WHERE forma_pagamento = 'dinheiro'
 ```
 ## Peças
 UNION, JOIN, INTERSECT, EXCEPT
@@ -206,20 +206,20 @@ Queremos manter repetições, sem o custo de deduplicar.
 Monte a consulta que lista os clientes cujo gasto total supera a média de gasto por cliente.
 ## Código
 ```sql
-SELECT customerID, round(sum(totalPrice), 2) AS gasto
-FROM samples.bakehouse.sales_transactions
-GROUP BY customerID
-HAVING sum(totalPrice) > (
+SELECT id_cliente, round(sum(valor_total), 2) AS gasto
+FROM samples.padaria.vendas
+GROUP BY id_cliente
+HAVING sum(valor_total) > (
   SELECT avg(gasto_cliente) FROM (
-    SELECT sum(totalPrice) AS gasto_cliente
-    FROM samples.bakehouse.sales_transactions
-    GROUP BY customerID))
+    SELECT sum(valor_total) AS gasto_cliente
+    FROM samples.padaria.vendas
+    GROUP BY id_cliente))
 ORDER BY gasto DESC
 LIMIT 5
 ```
 ## Peças
 ```sql
-WHERE sum(totalPrice) > (
+WHERE sum(valor_total) > (
 ```
 ## Dica
 A comparação usa uma agregação, então vai no HAVING. A subconsulta calcula a média dos totais.
@@ -232,17 +232,17 @@ Use uma CTE para calcular a receita por loja e depois filtrar as lojas com mais 
 ## Código
 ```sql
 [[WITH]] receita_loja [[AS]] (
-  SELECT franchiseID, sum(totalPrice) AS receita
-  FROM samples.bakehouse.sales_transactions
-  GROUP BY franchiseID
+  SELECT id_franquia, sum(valor_total) AS receita
+  FROM samples.padaria.vendas
+  GROUP BY id_franquia
 )
-SELECT franchiseID, round(receita, 2) AS receita
+SELECT id_franquia, round(receita, 2) AS receita
 FROM [[receita_loja]]
 WHERE receita > 2000
 ORDER BY receita DESC
 ```
 ## Peças
-VIEW, TABLE, TEMP, sales_transactions
+VIEW, TABLE, TEMP, vendas
 ## Dica
 WITH nome AS (consulta), e depois use o nome como uma tabela.
 ## Explicação
@@ -253,11 +253,11 @@ A CTE dá nome a um passo intermediário. Aqui ela evita o HAVING e deixa a lóg
 Para cada loja, mostre o produto com maior receita, usando QUALIFY.
 ## Código
 ```sql
-SELECT franchiseID, product, round(sum(totalPrice), 2) AS receita
-FROM samples.bakehouse.sales_transactions
-GROUP BY franchiseID, product
-[[QUALIFY]] [[row_number]]() OVER ([[PARTITION BY]] franchiseID ORDER BY sum(totalPrice) DESC) = 1
-ORDER BY franchiseID
+SELECT id_franquia, produto, round(sum(valor_total), 2) AS receita
+FROM samples.padaria.vendas
+GROUP BY id_franquia, produto
+[[QUALIFY]] [[row_number]]() OVER ([[PARTITION BY]] id_franquia ORDER BY sum(valor_total) DESC) = 1
+ORDER BY id_franquia
 LIMIT 5
 ```
 ## Peças
@@ -273,8 +273,8 @@ Calcule a receita diária e a receita do **dia anterior** na mesma linha.
 ## Código
 ```sql
 WITH diaria AS (
-  SELECT to_date(dateTime) AS dia, round(sum(totalPrice), 2) AS receita
-  FROM samples.bakehouse.sales_transactions
+  SELECT to_date(data_hora) AS dia, round(sum(valor_total), 2) AS receita
+  FROM samples.padaria.vendas
   GROUP BY 1
 )
 SELECT dia, receita, [[lag]](receita) OVER (ORDER BY dia) AS receita_anterior
@@ -296,8 +296,8 @@ Monte a consulta de receita diária com o acumulado do período.
 ## Código
 ```sql
 WITH diaria AS (
-  SELECT to_date(dateTime) AS dia, sum(totalPrice) AS receita
-  FROM samples.bakehouse.sales_transactions
+  SELECT to_date(data_hora) AS dia, sum(valor_total) AS receita
+  FROM samples.padaria.vendas
   GROUP BY 1
 )
 SELECT dia,
@@ -321,9 +321,9 @@ O acumulado soma do início até a linha atual, na ordem dos dias.
 Agrupe a receita por **mês**.
 ## Código
 ```sql
-SELECT [[date_trunc]]('MONTH', dateTime) AS mes,
-       round(sum(totalPrice), 2) AS receita
-FROM samples.bakehouse.sales_transactions
+SELECT [[date_trunc]]('MONTH', data_hora) AS mes,
+       round(sum(valor_total), 2) AS receita
+FROM samples.padaria.vendas
 GROUP BY 1
 ORDER BY mes
 ```
@@ -340,11 +340,11 @@ Padronize o nome do produto: sem espaços nas pontas, em maiúsculas, e com o ta
 ## Código
 ```sql
 SELECT DISTINCT
-  product,
-  [[upper]]([[trim]](product)) AS produto_padrao,
-  [[length]](product) AS tamanho
-FROM samples.bakehouse.sales_transactions
-ORDER BY product
+  produto,
+  [[upper]]([[trim]](produto)) AS produto_padrao,
+  [[length]](produto) AS tamanho
+FROM samples.padaria.vendas
+ORDER BY produto
 LIMIT 5
 ```
 ## Peças
@@ -395,9 +395,9 @@ Crie (ou recrie) uma tabela com a receita por loja.
 ```sql
 [[CREATE OR REPLACE]] TABLE main.default.jogo_sql_receita_loja
 [[AS]]
-SELECT franchiseID, round(sum(totalPrice), 2) AS receita
-FROM samples.bakehouse.sales_transactions
-GROUP BY franchiseID
+SELECT id_franquia, round(sum(valor_total), 2) AS receita
+FROM samples.padaria.vendas
+GROUP BY id_franquia
 ```
 ## Peças
 INSERT INTO, CREATE VIEW, WITH, UPDATE
@@ -452,8 +452,8 @@ Crie uma função que calcula o preço com imposto e use-a numa consulta.
 CREATE OR REPLACE [[FUNCTION]] main.default.jogo_com_imposto(valor DOUBLE)
 [[RETURNS]] DOUBLE
 [[RETURN]] round(valor * 1.12, 2);
-SELECT totalPrice, main.default.jogo_com_imposto(totalPrice) AS com_imposto
-FROM samples.bakehouse.sales_transactions
+SELECT valor_total, main.default.jogo_com_imposto(valor_total) AS com_imposto
+FROM samples.padaria.vendas
 LIMIT 3
 ```
 ## Peças
@@ -469,7 +469,7 @@ Mostre o plano de execução da consulta sem executá-la.
 ## Código
 ```sql
 [[EXPLAIN]]
-SELECT paymentMethod, count(*) FROM samples.bakehouse.sales_transactions GROUP BY paymentMethod
+SELECT forma_pagamento, count(*) FROM samples.padaria.vendas GROUP BY forma_pagamento
 ```
 ## Aceita
 - EXPLAIN
@@ -477,7 +477,7 @@ SELECT paymentMethod, count(*) FROM samples.bakehouse.sales_transactions GROUP B
 ## Dica
 Uma palavra antes da consulta.
 ## Explicação
-O plano físico se lê de baixo para cima. Cada `Exchange` é um shuffle: aqui, um para reagrupar por `paymentMethod` depois da agregação parcial.
+O plano físico se lê de baixo para cima. Cada `Exchange` é um shuffle: aqui, um para reagrupar por `forma_pagamento` depois da agregação parcial.
 
 # @game id=gs-7-02 domain=7 type=blanks level=2 title="Forçar o broadcast"
 ## Desafio
@@ -485,10 +485,10 @@ Peça ao Spark para copiar a tabela pequena de lojas para todos os executores.
 ## Código
 ```sql
 EXPLAIN
-SELECT [[/*+ BROADCAST(f) */]] f.state, count(*) AS vendas
-FROM samples.bakehouse.sales_transactions t
-JOIN samples.bakehouse.sales_franchises f ON t.franchiseID = f.franchiseID
-GROUP BY f.state
+SELECT [[/*+ BROADCAST(f) */]] f.estado, count(*) AS vendas
+FROM samples.padaria.vendas t
+JOIN samples.padaria.franquias f ON t.id_franquia = f.id_franquia
+GROUP BY f.estado
 ```
 ## Peças
 /*+ REPARTITION(f) */, -- BROADCAST, /*+ COALESCE(1) */
@@ -503,8 +503,8 @@ Crie uma tabela com **liquid clustering** pela loja e compacte os arquivos.
 ## Código
 ```sql
 CREATE OR REPLACE TABLE main.default.jogo_sql_vendas_cluster
-[[CLUSTER BY]] (franchiseID)
-AS SELECT * FROM samples.bakehouse.sales_transactions;
+[[CLUSTER BY]] (id_franquia)
+AS SELECT * FROM samples.padaria.vendas;
 [[OPTIMIZE]] main.default.jogo_sql_vendas_cluster
 ```
 ## Peças
@@ -520,20 +520,20 @@ Monte a consulta eficiente: filtre e agregue as vendas **antes** do join com as 
 ## Código
 ```sql
 WITH pix_por_loja AS (
-  SELECT franchiseID, sum(totalPrice) AS receita
-  FROM samples.bakehouse.sales_transactions
-  WHERE paymentMethod = 'pix'
-  GROUP BY franchiseID
+  SELECT id_franquia, sum(valor_total) AS receita
+  FROM samples.padaria.vendas
+  WHERE forma_pagamento = 'pix'
+  GROUP BY id_franquia
 )
-SELECT f.name, round(p.receita, 2) AS receita
+SELECT f.nome, round(p.receita, 2) AS receita
 FROM pix_por_loja p
-JOIN samples.bakehouse.sales_franchises f ON p.franchiseID = f.franchiseID
+JOIN samples.padaria.franquias f ON p.id_franquia = f.id_franquia
 ORDER BY receita DESC
 LIMIT 5
 ```
 ## Peças
 ```sql
-SELECT * FROM samples.bakehouse.sales_transactions CROSS JOIN samples.bakehouse.sales_franchises
+SELECT * FROM samples.padaria.vendas CROSS JOIN samples.padaria.franquias
 ```
 ## Dica
 CTE que filtra e agrega, depois o join com a dimensão, depois ordenar.

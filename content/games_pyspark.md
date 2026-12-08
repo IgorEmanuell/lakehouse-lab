@@ -4,9 +4,9 @@ Monte o plano com transformações e dispare o processamento só na última linh
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-caras = vendas.[[filter]](F.col("totalPrice") > 100)
-resumo = caras.[[select]]("product", "totalPrice")
+vendas = spark.table("samples.padaria.vendas")
+caras = vendas.[[filter]](F.col("valor_total") > 100)
+resumo = caras.[[select]]("produto", "valor_total")
 print(resumo.[[count]]())
 ```
 ## Peças
@@ -42,8 +42,8 @@ Crie a coluna `origem` com o texto fixo "loja" em todas as linhas.
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-vendas.select("transactionID", F.[[lit]]("loja").alias("origem")).show(3)
+vendas = spark.table("samples.padaria.vendas")
+vendas.select("id_transacao", F.[[lit]]("loja").alias("origem")).show(3)
 ```
 ## Aceita
 - lit
@@ -58,9 +58,9 @@ Crie a coluna `faixa`: "alta" a partir de 150, "média" a partir de 50, senão "
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-faixa = (F.[[when]](F.col("totalPrice") >= 150, "alta")
-          .[[when]](F.col("totalPrice") >= 50, "média")
+vendas = spark.table("samples.padaria.vendas")
+faixa = (F.[[when]](F.col("valor_total") >= 150, "alta")
+          .[[when]](F.col("valor_total") >= 50, "média")
           .[[otherwise]]("baixa"))
 vendas.groupBy(faixa.alias("faixa")).count().show()
 ```
@@ -73,15 +73,15 @@ if_, case, else_, elif_
 
 # @game id=gp-2-01 domain=2 type=blanks level=1 title="Criar e renomear colunas"
 ## Desafio
-Crie a coluna `dia` a partir de `dateTime` e renomeie `totalPrice` para `valor`.
+Crie a coluna `dia` a partir de `data_hora` e renomeie `valor_total` para `valor`.
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 df = (vendas
-      .[[withColumn]]("dia", F.[[to_date]]("dateTime"))
-      .[[withColumnRenamed]]("totalPrice", "valor")
-      .select("transactionID", "dia", "valor"))
+      .[[withColumn]]("dia", F.[[to_date]]("data_hora"))
+      .[[withColumnRenamed]]("valor_total", "valor")
+      .select("id_transacao", "dia", "valor"))
 df.show(3)
 ```
 ## Peças
@@ -154,11 +154,11 @@ Por forma de pagamento: número de vendas, receita total e ticket médio.
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-(vendas.[[groupBy]]("paymentMethod")
+vendas = spark.table("samples.padaria.vendas")
+(vendas.[[groupBy]]("forma_pagamento")
        .[[agg]](F.count("*").alias("vendas"),
-            F.round(F.[[sum]]("totalPrice"), 2).alias("receita"),
-            F.round(F.[[avg]]("totalPrice"), 2).alias("ticket_medio"))
+            F.round(F.[[sum]]("valor_total"), 2).alias("receita"),
+            F.round(F.[[avg]]("valor_total"), 2).alias("ticket_medio"))
        .show())
 ```
 ## Peças
@@ -166,7 +166,7 @@ partitionBy, select, total, mean_of
 ## Dica
 Agrupe e passe várias agregações de uma vez.
 ## Explicação
-Um único `agg` com várias funções faz uma passada só nos dados. Sempre dê `alias`: sem ele, a coluna se chama `sum(totalPrice)`.
+Um único `agg` com várias funções faz uma passada só nos dados. Sempre dê `alias`: sem ele, a coluna se chama `sum(valor_total)`.
 
 # @game id=gp-3-02 domain=3 type=blanks level=2 title="O mais recente de cada cliente"
 ## Desafio
@@ -175,8 +175,8 @@ Fique só com a **última** compra de cada cliente.
 ```python
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
-vendas = spark.table("samples.bakehouse.sales_transactions")
-w = Window.[[partitionBy]]("customerID").[[orderBy]](F.desc("dateTime"))
+vendas = spark.table("samples.padaria.vendas")
+w = Window.[[partitionBy]]("id_cliente").[[orderBy]](F.desc("data_hora"))
 ultima = (vendas
           .withColumn("rn", F.[[row_number]]().over(w))
           .filter("rn = 1")
@@ -197,9 +197,9 @@ Para cada dia, traga a receita do dia anterior.
 ```python
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
-diaria = (spark.table("samples.bakehouse.sales_transactions")
-          .groupBy(F.to_date("dateTime").alias("dia"))
-          .agg(F.round(F.sum("totalPrice"), 2).alias("receita")))
+diaria = (spark.table("samples.padaria.vendas")
+          .groupBy(F.to_date("data_hora").alias("dia"))
+          .agg(F.round(F.sum("valor_total"), 2).alias("receita")))
 w = Window.orderBy("dia")
 diaria.withColumn("anterior", F.[[lag]]("receita").over(w)).orderBy("dia").show(4)
 ```
@@ -216,16 +216,16 @@ Monte uma tabela com uma linha por produto e uma coluna de receita por forma de 
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 tabela = (vendas
-          .groupBy("product")
-          .pivot("paymentMethod", ["pix", "cartao", "dinheiro"])
-          .agg(F.sum("totalPrice")))
-tabela.orderBy("product").show(4)
+          .groupBy("produto")
+          .pivot("forma_pagamento", ["pix", "cartao", "dinheiro"])
+          .agg(F.sum("valor_total")))
+tabela.orderBy("produto").show(4)
 ```
 ## Peças
 ```python
-          .pivot("product")
+          .pivot("produto")
 ```
 ## Dica
 Agrupe pelo que vira linha, gire pelo que vira coluna, depois agregue.
@@ -234,29 +234,29 @@ Passar a lista de valores no `pivot` evita uma consulta extra para descobri-los 
 
 # @game id=gp-4-01 domain=4 type=blanks level=1 title="Juntar pelo nome da chave"
 ## Desafio
-Junte vendas e lojas pela coluna `franchiseID`, sem duplicar a chave.
+Junte vendas e lojas pela coluna `id_franquia`, sem duplicar a chave.
 ## Código
 ```python
-vendas = spark.table("samples.bakehouse.sales_transactions")
-lojas = spark.table("samples.bakehouse.sales_franchises")
-j = vendas.[[join]](lojas, [["franchiseID"]], [["inner"]])
-j.select("franchiseID", "product", "name").show(3)
+vendas = spark.table("samples.padaria.vendas")
+lojas = spark.table("samples.padaria.franquias")
+j = vendas.[[join]](lojas, [["id_franquia"]], [["inner"]])
+j.select("id_franquia", "produto", "nome").show(3)
 ```
 ## Peças
-union, "left_anti", vendas.franchiseID == lojas.franchiseID
+union, "left_anti", vendas.id_franquia == lojas.id_franquia
 ## Dica
 Passe a chave pelo nome, como texto, e o tipo de join.
 ## Explicação
-Com o nome da coluna, o resultado tem uma só `franchiseID`. Com uma condição (`a.x == b.x`), as duas ficam, e selecionar `"franchiseID"` dá erro de ambiguidade.
+Com o nome da coluna, o resultado tem uma só `id_franquia`. Com uma condição (`a.x == b.x`), as duas ficam, e selecionar `"id_franquia"` dá erro de ambiguidade.
 
 # @game id=gp-4-02 domain=4 type=write level=2 title="Quem não tem par"
 ## Desafio
 Liste as lojas que não têm nenhuma avaliação.
 ## Código
 ```python
-lojas = spark.table("samples.bakehouse.sales_franchises")
-avaliacoes = spark.table("samples.bakehouse.media_customer_reviews")
-lojas.join(avaliacoes, "franchiseID", "[[left_anti]]").select("franchiseID", "name").show()
+lojas = spark.table("samples.padaria.franquias")
+avaliacoes = spark.table("samples.padaria.avaliacoes")
+lojas.join(avaliacoes, "id_franquia", "[[left_anti]]").select("id_franquia", "nome").show()
 ```
 ## Aceita
 - left_anti
@@ -289,9 +289,9 @@ Garanta que a tabela pequena de lojas seja copiada para os executores e confira 
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-lojas = spark.table("samples.bakehouse.sales_franchises")
-vendas.join(F.[[broadcast]](lojas), "franchiseID").groupBy("state").count().[[explain]]()
+vendas = spark.table("samples.padaria.vendas")
+lojas = spark.table("samples.padaria.franquias")
+vendas.join(F.[[broadcast]](lojas), "id_franquia").groupBy("estado").count().[[explain]]()
 ```
 ## Peças
 cache, persist, show, repartition
@@ -397,15 +397,15 @@ Monte a versão **nativa** (sem UDF) da classificação de faixa de preço.
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
-faixa = (F.when(F.col("totalPrice") >= 150, "alta")
-          .when(F.col("totalPrice") >= 50, "média")
+vendas = spark.table("samples.padaria.vendas")
+faixa = (F.when(F.col("valor_total") >= 150, "alta")
+          .when(F.col("valor_total") >= 50, "média")
           .otherwise("baixa"))
 vendas.groupBy(faixa.alias("faixa")).count().show()
 ```
 ## Peças
 ```python
-faixa = F.udf(lambda v: "alta" if v >= 150 else "baixa")("totalPrice")
+faixa = F.udf(lambda v: "alta" if v >= 150 else "baixa")("valor_total")
 ```
 ## Dica
 Import, leitura, expressão com when/otherwise, agrupamento.
@@ -417,8 +417,8 @@ A expressão nativa roda inteira no motor, sem serializar cada linha para o Pyth
 Registre o DataFrame como uma view temporária para consultá-lo em SQL.
 ## Código
 ```python
-vendas = spark.table("samples.bakehouse.sales_transactions")
-vendas.filter("paymentMethod = 'pix'").[[createOrReplaceTempView]]("jogo_vendas_pix")
+vendas = spark.table("samples.padaria.vendas")
+vendas.filter("forma_pagamento = 'pix'").[[createOrReplaceTempView]]("jogo_vendas_pix")
 spark.sql("SELECT count(*) AS n FROM jogo_vendas_pix").show()
 ```
 ## Aceita
@@ -435,7 +435,7 @@ Passe o valor mínimo como parâmetro, sem concatenar texto.
 ```python
 minimo = 100
 spark.sql(
-    "SELECT count(*) AS n FROM samples.bakehouse.sales_transactions WHERE totalPrice >= [[:minimo]]",
+    "SELECT count(*) AS n FROM samples.padaria.vendas WHERE valor_total >= [[:minimo]]",
     [[args]]={"minimo": minimo}).show()
 ```
 ## Peças
@@ -451,7 +451,7 @@ Conte quantas linhas há em cada partição depois de redistribuir em 4.
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 (vendas.[[repartition]](4)
        .groupBy(F.[[spark_partition_id]]().alias("particao"))
        .count().orderBy("particao").show())
@@ -468,7 +468,7 @@ Um método redistribui com shuffle; uma função diz a partição de cada linha.
 Reduza para 2 partições sem redistribuir os dados.
 ## Código
 ```python
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 menos = vendas.repartition(8).[[coalesce]](2)
 print(menos.rdd.getNumPartitions())
 ```
@@ -484,10 +484,10 @@ O método que só junta partições vizinhas.
 Guarde em memória um resultado reutilizado e libere no fim.
 ## Código
 ```python
-vendas = spark.table("samples.bakehouse.sales_transactions")
-caras = vendas.filter("totalPrice > 100").[[cache]]()
+vendas = spark.table("samples.padaria.vendas")
+caras = vendas.filter("valor_total > 100").[[cache]]()
 print(caras.[[count]]())
-print(caras.groupBy("product").count().count())
+print(caras.groupBy("produto").count().count())
 caras.[[unpersist]]()
 ```
 ## Peças
@@ -503,14 +503,14 @@ Monte a agregação com sal: primeiro por chave + sal, depois só por chave.
 ## Código
 ```python
 from pyspark.sql import functions as F
-vendas = spark.table("samples.bakehouse.sales_transactions")
+vendas = spark.table("samples.padaria.vendas")
 r = (vendas
      .withColumn("sal", (F.rand(seed=1) * 4).cast("int"))
-     .groupBy("paymentMethod", "sal")
-     .agg(F.sum("totalPrice").alias("parcial"))
-     .groupBy("paymentMethod")
+     .groupBy("forma_pagamento", "sal")
+     .agg(F.sum("valor_total").alias("parcial"))
+     .groupBy("forma_pagamento")
      .agg(F.round(F.sum("parcial"), 2).alias("receita")))
-r.orderBy("paymentMethod").show()
+r.orderBy("forma_pagamento").show()
 ```
 ## Peças
 ```python
@@ -526,8 +526,8 @@ A primeira agregação divide a chave dominante em 4 pedaços (mais tarefas); a 
 Processe tudo o que há de novo numa tabela e pare, guardando o progresso.
 ## Código
 ```python
-q = (spark.[[readStream]].table("samples.bakehouse.sales_transactions")
-     .filter("totalPrice > 200")
+q = (spark.[[readStream]].table("samples.padaria.vendas")
+     .filter("valor_total > 200")
      .[[writeStream]]
      .option("[[checkpointLocation]]", "/Volumes/main/default/chk/jogo_py_stream")
      .trigger([[availableNow]]=True)
@@ -624,12 +624,12 @@ Componha o pipeline com funções puras, na ordem de leitura.
 ```python
 from pyspark.sql import functions as F
 def validas(df):
-    return df.filter("totalPrice > 0")
+    return df.filter("valor_total > 0")
 def com_dia(df):
-    return df.withColumn("dia", F.to_date("dateTime"))
-vendas = spark.table("samples.bakehouse.sales_transactions")
+    return df.withColumn("dia", F.to_date("data_hora"))
+vendas = spark.table("samples.padaria.vendas")
 res = vendas.[[transform]](validas).[[transform]](com_dia)
-res.select("transactionID", "dia").show(3)
+res.select("id_transacao", "dia").show(3)
 ```
 ## Peças
 apply, map, pipe, foreach
@@ -690,9 +690,9 @@ Leia o parâmetro do job, filtre o período e falhe se houver venda com valor in
 from pyspark.sql import functions as F
 dbutils.widgets.text("data_inicio", "2025-03-01")
 data_inicio = dbutils.widgets.[[get]]("data_inicio")
-recorte = (spark.table("samples.bakehouse.sales_transactions")
-           .filter(F.col("dateTime") >= F.[[lit]](data_inicio).cast("timestamp")))
-invalidas = recorte.filter("totalPrice <= 0").count()
+recorte = (spark.table("samples.padaria.vendas")
+           .filter(F.col("data_hora") >= F.[[lit]](data_inicio).cast("timestamp")))
+invalidas = recorte.filter("valor_total <= 0").count()
 if invalidas > 0:
     [[raise]] ValueError(f"{invalidas} vendas inválidas")
 print("ok:", recorte.count(), "vendas desde", data_inicio)

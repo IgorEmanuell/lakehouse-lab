@@ -229,7 +229,7 @@ Alguém apagou dados por engano. Rode a célula de preparação, descubra **em q
 ## Código inicial
 ```sql
 CREATE OR REPLACE TABLE main.default.lab_estoque AS
-SELECT product AS produto, sum(quantity) AS unidades FROM samples.bakehouse.sales_transactions GROUP BY product;
+SELECT produto, sum(quantidade) AS unidades FROM samples.padaria.vendas GROUP BY produto;
 UPDATE main.default.lab_estoque SET unidades = unidades + 10 WHERE produto LIKE 'B%';
 DELETE FROM main.default.lab_estoque WHERE unidades > 0;
 INSERT INTO main.default.lab_estoque VALUES ('Produto teste', 1)
@@ -252,32 +252,32 @@ def check():
     assert t.count() == 12, f"Esperava 12 produtos, achei {t.count()}."
     assert t.filter("produto = 'Produto teste'").count() == 0, "A linha de teste não deveria existir na versão restaurada."
     b = t.filter("produto = 'Baguete'").first()
-    orig = spark.sql("SELECT sum(quantity) FROM samples.bakehouse.sales_transactions WHERE product = 'Baguete'").first()[0]
+    orig = spark.sql("SELECT sum(quantidade) FROM samples.padaria.vendas WHERE produto = 'Baguete'").first()[0]
     assert b and b["unidades"] == orig + 10, "Restaurou a versão errada: queremos a versão com o UPDATE (+10) aplicado."
     return True, "Tabela restaurada na versão certa (depois do UPDATE, antes do DELETE)."
 ```
 
 # @lab id=lab-gold domain=3 title="Gold: top 3 produtos por franquia"
 ## Objetivo
-Crie `main.default.lab_top_produtos` com as colunas `franquia` (nome da franquia), `produto`, `receita` (soma de totalPrice, arredondada em 2 casas) e `posicao`, contendo os **3 produtos de maior receita de cada franquia** (use `dense_rank`).
+Crie `main.default.lab_top_produtos` com as colunas `franquia` (nome da franquia), `produto`, `receita` (soma de valor_total, arredondada em 2 casas) e `posicao`, contendo os **3 produtos de maior receita de cada franquia** (use `dense_rank`).
 ## Código inicial
 ```python
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
-t = spark.table("samples.bakehouse.sales_transactions")
-f = spark.table("samples.bakehouse.sales_franchises")
+t = spark.table("samples.padaria.vendas")
+f = spark.table("samples.padaria.franquias")
 ```
 ## Dica
-Junte por `franchiseID`, agregue por franquia e produto, aplique `Window.partitionBy("franquia").orderBy(F.desc("receita"))` e filtre `posicao <= 3`.
+Junte por `id_franquia`, agregue por franquia e produto, aplique `Window.partitionBy("franquia").orderBy(F.desc("receita"))` e filtre `posicao <= 3`.
 ## Solução
 ```python
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
-t = spark.table("samples.bakehouse.sales_transactions")
-f = spark.table("samples.bakehouse.sales_franchises")
-agg = (t.join(f, "franchiseID")
-        .groupBy(F.col("name").alias("franquia"), F.col("product").alias("produto"))
-        .agg(F.round(F.sum("totalPrice"), 2).alias("receita")))
+t = spark.table("samples.padaria.vendas")
+f = spark.table("samples.padaria.franquias")
+agg = (t.join(f, "id_franquia")
+        .groupBy(F.col("nome").alias("franquia"), "produto")
+        .agg(F.round(F.sum("valor_total"), 2).alias("receita")))
 w = Window.partitionBy("franquia").orderBy(F.desc("receita"))
 top = agg.withColumn("posicao", F.dense_rank().over(w)).filter("posicao <= 3")
 top.write.mode("overwrite").saveAsTable("main.default.lab_top_produtos")
@@ -291,9 +291,9 @@ def check():
     assert t.filter("posicao > 3").count() == 0, "Só posições 1 a 3."
     ref = spark.sql("""
       SELECT franquia, produto FROM (
-        SELECT f.name AS franquia, t.product AS produto, dense_rank() OVER (PARTITION BY f.name ORDER BY round(sum(t.totalPrice), 2) DESC) AS p
-        FROM samples.bakehouse.sales_transactions t JOIN samples.bakehouse.sales_franchises f USING (franchiseID)
-        GROUP BY f.name, t.product) WHERE p <= 3""")
+        SELECT f.nome AS franquia, t.produto, dense_rank() OVER (PARTITION BY f.nome ORDER BY round(sum(t.valor_total), 2) DESC) AS p
+        FROM samples.padaria.vendas t JOIN samples.padaria.franquias f USING (id_franquia)
+        GROUP BY f.nome, t.produto) WHERE p <= 3""")
     faltam = ref.join(t, ["franquia", "produto"], "left_anti").count()
     assert faltam == 0, f"{faltam} pares franquia/produto do top 3 não estão na sua tabela."
     assert t.count() == ref.count(), f"Esperava {ref.count()} linhas, achei {t.count()}."
@@ -395,7 +395,7 @@ def check():
         except Exception as e:
             return False, f"A ana ainda não consegue ler lab_clientes: {str(e)[:150]}"
         try:
-            spark.table("samples.bakehouse.sales_customers").count()
+            spark.table("samples.padaria.clientes").count()
         except Exception:
             pass
         outros = [t for t in spark.cat.tables if t.startswith("main.default.") and t != "main.default.lab_clientes"]
