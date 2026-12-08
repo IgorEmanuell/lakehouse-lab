@@ -318,7 +318,9 @@ A.renderOut = (host, r) => {
 A.trimOut = r => { if (!r) return r; const c = JSON.parse(JSON.stringify(r)); for (const o of c.outputs || []) { if (o.t === 'table' && o.rows.length > 200) { o.rows = o.rows.slice(0, 200); o.trunc = true; } if (o.t === 'text' && o.v.length > 20000) o.v = o.v.slice(0, 20000) + '\n…'; } delete c.widgets; return c; };
 
 /* ---------- markdown ---------- */
-A.inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\*([^*\s][^*]*)\*/g, '<i>$1</i>').replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+A.inline = s => { const codes = []; let t = esc(s).replace(/`([^`]+)`/g, (m, c) => { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
+  t = t.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(>])\*([^*\s][^*]*?)\*(?=[\s.,;:!?)<]|$)/g, '$1<i>$2</i>').replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  return t.replace(/\u0000(\d+)\u0000/g, (m, i) => '<code>' + codes[+i] + '</code>'); };
 A.md = (src, opts = {}) => {
   const lines = src.replace(/\r/g, '').split('\n');
   let html = '', i = 0, blocks = [];
